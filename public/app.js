@@ -1,14 +1,36 @@
 import { Chess, colorOf } from '/chess.js';
 
 const GLYPH = { k: '♚', q: '♛', r: '♜', b: '♝', n: '♞', p: '♟' };
+const PIECE_URL = (code) => `https://cdn.jsdelivr.net/gh/lichess-org/lila@master/public/piece/cburnett/${code}.svg`;
+const VALUE = { p: 1, n: 3, b: 3, r: 5, q: 9 };
+const START = { p: 8, n: 2, b: 2, r: 2, q: 1 };
 const $ = (id) => document.getElementById(id);
 const boardEl = $('board');
 
-const S = { game: new Chess(), color: 'w', colorPick: 'w', level: 2, flipped: false, selected: null, busy: false, gid: 0, over: false, levels: [] };
+const S = { game: new Chess(), color: 'w', colorPick: 'w', level: 2, flipped: false, selected: null, busy: false, gid: 0, over: false, levels: [], glyph: false };
+
+// ---------- pièces (SVG, secours en caractères Unicode) ----------
+const probe = new Image();
+probe.onerror = () => { S.glyph = true; render(); };
+probe.src = PIECE_URL('wN');
+
+function pieceHTML(p, extra = '') {
+  const c = colorOf(p), t = p.toLowerCase();
+  if (S.glyph) return `<span class="pc glyph ${c} ${extra}">${GLYPH[t]}︎</span>`;
+  return `<img class="pc ${extra}" src="${PIECE_URL(c + t.toUpperCase())}" alt="" draggable="false" />`;
+}
 
 // ---------- sauvegarde locale ----------
 const save = () => { try { localStorage.setItem('claude-chess', JSON.stringify({ moves: S.game.history.map((m) => m.uci), color: S.color, level: S.level, over: S.over })); } catch {} };
 const load = () => { try { return JSON.parse(localStorage.getItem('claude-chess')); } catch { return null; } };
+
+function toast(text) {
+  const t = $('toast');
+  t.textContent = text;
+  t.classList.add('show');
+  clearTimeout(toast.t);
+  toast.t = setTimeout(() => t.classList.remove('show'), 1600);
+}
 
 // ---------- rendu ----------
 function render() {
@@ -17,7 +39,7 @@ function render() {
   const last = g.history[g.history.length - 1];
   const targets = S.selected != null ? g.moves().filter((m) => m.from === S.selected) : [];
   const checkSq = g.inCheck() ? g.state.board.indexOf(g.turn() === 'w' ? 'K' : 'k') : -1;
-  boardEl.innerHTML = '';
+  const frag = document.createDocumentFragment();
   for (let v = 0; v < 64; v++) {
     const i = bottomWhite ? v : 63 - v;
     const r = i >> 3, f = i & 7;
@@ -30,19 +52,44 @@ function render() {
     const t = targets.find((m) => m.to === i);
     if (t) d.classList.add('target', ...(t.captured ? ['cap'] : []));
     const p = g.state.board[i];
-    if (p) d.innerHTML = `<span class="pc ${colorOf(p)}">${GLYPH[p.toLowerCase()]}︎</span>`;
+    if (p) d.innerHTML = pieceHTML(p);
     if (v % 8 === 0) d.insertAdjacentHTML('beforeend', `<span class="coord r">${8 - r}</span>`);
     if (v >= 56) d.insertAdjacentHTML('beforeend', `<span class="coord f">${'abcdefgh'[f]}</span>`);
-    boardEl.appendChild(d);
+    frag.appendChild(d);
   }
+  boardEl.replaceChildren(frag);
   renderMoves();
+  renderMaterial();
   $('thinking').classList.toggle('hidden', !S.busy);
   $('undo').disabled = S.busy || g.history.length === 0;
   $('resign').disabled = S.over || g.history.length === 0;
-  const res = g.result();
-  $('status').textContent = S.over ? 'Partie terminée' : g.inCheck() ? 'Échec !' : g.turn() === S.color && !S.busy ? 'À vous de jouer' : '';
+  $('status').textContent = S.over ? 'Terminé' : g.inCheck() && g.turn() === S.color ? 'Échec !' : g.turn() === S.color && !S.busy ? 'À toi' : '';
   $('topName').textContent = `Claude · ${S.levels.find((l) => l.id === S.level)?.name || ''}`;
+  const res = g.result();
   if (res.over && !S.over) finish(res);
+}
+
+function renderMaterial() {
+  const count = { w: { ...START }, b: { ...START } };
+  for (const p of S.game.state.board) {
+    if (!p) continue;
+    const t = p.toLowerCase();
+    if (t in START) count[colorOf(p)][t]--;
+  }
+  const score = { w: 0, b: 0 };
+  const html = { w: '', b: '' }; // pièces prises PAR cette couleur
+  for (const c of ['w', 'b']) {
+    const opp = c === 'w' ? 'b' : 'w';
+    for (const t of 'pnbrq') {
+      const n = Math.max(0, count[opp][t]);
+      score[c] += n * VALUE[t];
+      for (let k = 0; k < n; k++) html[c] += S.glyph ? `<span class="pc glyph ${opp}" style="font-size:15px">${GLYPH[t]}︎</span>` : `<img src="${PIECE_URL(opp + t.toUpperCase())}" alt="" />`;
+    }
+  }
+  const me = S.color, ai = me === 'w' ? 'b' : 'w';
+  const adv = (c) => (score[c] > score[c === 'w' ? 'b' : 'w'] ? `<span class="adv">+${score[c] - score[c === 'w' ? 'b' : 'w']}</span>` : '');
+  $('botMat').innerHTML = html[me] + adv(me);
+  $('topMat').innerHTML = html[ai] + adv(ai);
 }
 
 function renderMoves() {
@@ -51,7 +98,7 @@ function renderMoves() {
   ol.innerHTML = '';
   for (let i = 0; i < h.length; i += 2) {
     const li = document.createElement('li');
-    li.innerHTML = `<span class="n">${i / 2 + 1}.</span><span class="m ${i === h.length - 1 ? 'cur' : ''}">${h[i].san}</span><span class="m ${i + 1 === h.length - 1 ? 'cur' : ''}">${h[i + 1]?.san || ''}</span>`;
+    li.innerHTML = `<span class="n">${i / 2 + 1}</span><span class="m ${i === h.length - 1 ? 'cur' : ''}">${h[i].san}</span><span class="m ${i + 1 === h.length - 1 ? 'cur' : ''}">${h[i + 1]?.san || ''}</span>`;
     ol.appendChild(li);
   }
   ol.scrollTop = ol.scrollHeight;
@@ -63,9 +110,9 @@ function finish(res) {
   S.over = true;
   save();
   let title, text;
-  if (res.resign) { title = 'Abandon'; text = 'Claude remporte la partie. Une revanche ?'; }
-  else if (!res.winner) { title = 'Partie nulle'; text = `Nulle par ${res.reason}.`; }
-  else if (res.winner === S.color) { title = '🏆 Victoire !'; text = `Vous battez Claude par ${res.reason}.` + (S.level === 5 ? ' Contre le niveau Grand Maître… impressionnant !' : ''); }
+  if (res.resign) { title = 'Abandon'; text = 'Claude gagne. Revanche ?'; }
+  else if (!res.winner) { title = 'Nulle'; text = `Par ${res.reason}.`; }
+  else if (res.winner === S.color) { title = 'Victoire 🏆'; text = `Par ${res.reason}.` + (S.level === 5 ? ' Contre le Grand Maître !' : ''); }
   else { title = 'Défaite'; text = `Claude gagne par ${res.reason}.`; }
   $('overTitle').textContent = title;
   $('overText').textContent = text;
@@ -81,7 +128,7 @@ function choosePromotion() {
     box.innerHTML = '';
     for (const p of 'qrbn') {
       const b = document.createElement('button');
-      b.innerHTML = `<span class="pc ${S.color}" style="font-size:44px">${GLYPH[p]}︎</span>`;
+      b.innerHTML = pieceHTML(S.color === 'w' ? p.toUpperCase() : p);
       b.onclick = () => { $('promo').classList.add('hidden'); resolve(p); };
       box.appendChild(b);
     }
@@ -111,10 +158,10 @@ async function aiTurn() {
     if (gid !== S.gid) return;
     if (!r.ok) throw new Error(data.error || 'Erreur serveur');
     S.game.move(data.uci);
-    say(data.comment || (data.warning ? `(Claude indisponible : je joue avec le moteur de secours.) ${data.san}` : `Je joue ${data.san}.`));
+    say(data.comment || (data.warning ? `Moteur de secours · ${data.san}` : data.san));
   } catch (e) {
     if (gid !== S.gid) return;
-    say(`Oups, problème de connexion : ${e.message}. Cliquez sur l'échiquier pour réessayer.`);
+    say(`Connexion perdue (${e.message}). Clique sur l'échiquier pour réessayer.`);
     S.retry = true;
   } finally {
     if (gid === S.gid) { S.busy = false; save(); render(); }
@@ -135,10 +182,12 @@ boardEl.addEventListener('pointerdown', async (e) => {
   if (p && colorOf(p) === S.color) {
     S.selected = sq;
     render();
-    const ghost = document.createElement('span');
-    ghost.className = `pc ${S.color} ghost`;
-    ghost.textContent = GLYPH[p.toLowerCase()] + '︎';
-    ghost.style.fontSize = getComputedStyle(boardEl.querySelector('.pc')).fontSize;
+    const size = boardEl.querySelector('.sq').getBoundingClientRect().width;
+    const wrap = document.createElement('div');
+    wrap.innerHTML = pieceHTML(p, 'ghost');
+    const ghost = wrap.firstElementChild;
+    if (S.glyph) ghost.style.fontSize = getComputedStyle(boardEl.querySelector('.pc')).fontSize;
+    else { ghost.style.width = size + 'px'; ghost.style.height = size + 'px'; }
     drag = { from: sq, ghost, moved: false, x: e.clientX, y: e.clientY };
   } else { S.selected = null; render(); }
 });
@@ -169,8 +218,7 @@ function newGame() {
   S.color = S.colorPick === 'r' ? (Math.random() < 0.5 ? 'w' : 'b') : S.colorPick;
   S.flipped = false; S.selected = null; S.busy = false; S.over = false; S.retry = false;
   $('over').classList.add('hidden');
-  const lv = S.levels.find((l) => l.id === S.level);
-  say(S.level === 5 ? 'Niveau Grand Maître. Je calcule des millions de positions par seconde. Bonne chance 😈' : `C'est parti ! Niveau ${lv?.name || S.level}. Vous avez les ${S.color === 'w' ? 'Blancs' : 'Noirs'}.`);
+  say(S.level === 5 ? 'Grand Maître. Bonne chance 😈' : `C'est parti. Tu as les ${S.color === 'w' ? 'Blancs' : 'Noirs'}.`);
   save();
   render();
   if (S.color === 'b') aiTurn();
@@ -180,7 +228,7 @@ function setLevel(id) {
   S.level = id;
   document.querySelectorAll('#levels button').forEach((b) => b.classList.toggle('on', +b.dataset.l === id));
   const lv = S.levels.find((l) => l.id === id);
-  $('levelDesc').innerHTML = lv ? `<b>${lv.name}</b> — ${lv.desc}` : '';
+  $('levelDesc').innerHTML = lv ? `<b>${lv.name}</b>` : '';
   save();
   render();
 }
@@ -188,8 +236,14 @@ function setLevel(id) {
 $('newGame').onclick = newGame;
 $('overNew').onclick = newGame;
 $('flip').onclick = () => { S.flipped = !S.flipped; render(); };
-$('resign').onclick = () => { if (!S.over && confirmResign()) finish({ resign: true }); };
-function confirmResign() { const b = $('resign'); if (b.dataset.armed) { delete b.dataset.armed; b.textContent = '🏳 Abandonner'; return true; } b.dataset.armed = 1; b.textContent = 'Confirmer ?'; setTimeout(() => { delete b.dataset.armed; b.textContent = '🏳 Abandonner'; }, 2500); return false; }
+$('resign').onclick = () => {
+  const b = $('resign');
+  if (S.over) return;
+  if (b.classList.contains('armed')) { b.classList.remove('armed'); return finish({ resign: true }); }
+  b.classList.add('armed');
+  toast('Clique encore pour abandonner');
+  setTimeout(() => b.classList.remove('armed'), 2500);
+};
 $('undo').onclick = () => {
   if (S.busy) return;
   S.gid++;
@@ -202,13 +256,13 @@ $('undo').onclick = () => {
 };
 $('copyPgn').onclick = async () => {
   const pgn = `[Event "Échecs contre Claude"]\n[White "${S.color === 'w' ? 'Vous' : 'Claude'}"]\n[Black "${S.color === 'b' ? 'Vous' : 'Claude'}"]\n\n${S.game.pgnMoves()}`;
-  try { await navigator.clipboard.writeText(pgn); $('copyPgn').textContent = 'Copié ✓'; } catch { $('copyPgn').textContent = 'Copie impossible'; }
-  setTimeout(() => ($('copyPgn').textContent = 'Copier la partie (PGN)'), 1500);
+  try { await navigator.clipboard.writeText(pgn); toast('PGN copié ✓'); } catch { toast('Copie impossible'); }
 };
 document.querySelectorAll('#colors button').forEach((b) => (b.onclick = () => {
   S.colorPick = b.dataset.c;
   document.querySelectorAll('#colors button').forEach((x) => x.classList.toggle('on', x === b));
 }));
+document.querySelectorAll('.modal').forEach((m) => m.addEventListener('click', (e) => { if (e.target === m && m.id === 'over') m.classList.add('hidden'); }));
 
 // ---------- démarrage ----------
 (async () => {
@@ -229,6 +283,9 @@ document.querySelectorAll('#colors button').forEach((b) => (b.onclick = () => {
   if (!S.over && !S.game.isGameOver() && S.game.turn() !== S.color) aiTurn();
 
   fetch('/api/health').then((r) => r.json()).then((h) => {
-    $('health').innerHTML = `API Claude : ${h.claude ? '<b>connectée</b>' : '<i>clé manquante</i>'} · Stockfish : ${h.stockfish ? '<b>actif</b>' : '<i>absent</i>'}`;
-  }).catch(() => {});
+    const el = $('health');
+    el.classList.add(h.claude ? 'ok' : 'warn');
+    el.querySelector('span').textContent = h.claude ? 'Claude en ligne' : 'Clé API manquante';
+    el.title = `Stockfish : ${h.stockfish ? 'actif' : 'absent'}`;
+  }).catch(() => { $('health').querySelector('span').textContent = 'Hors ligne'; });
 })();
