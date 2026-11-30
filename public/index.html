@@ -21,7 +21,7 @@
   <main class="layout">
     <section class="stage">
       <div class="player">
-        <div class="avatar ai">C</div>
+        <div class="avatar ai" id="topAvatar">C</div>
         <div class="pinfo">
           <div class="pname"><span id="topName">Claude</span><span id="thinking" class="thinking hidden"><i></i><i></i><i></i></span></div>
           <div id="topMat" class="mat"></div>
@@ -31,16 +31,49 @@
       <div class="board-frame"><div id="board" class="board" aria-label="Échiquier"></div></div>
 
       <div class="player">
-        <div class="avatar you">V</div>
+        <div class="avatar you" id="botAvatar">V</div>
         <div class="pinfo">
-          <div class="pname"><span>Vous</span><span id="status" class="status"></span></div>
+          <div class="pname"><span id="botName">Vous</span><span id="status" class="status"></span></div>
           <div id="botMat" class="mat"></div>
         </div>
       </div>
     </section>
 
     <aside class="side">
-      <div class="card">
+      <div class="tabs" id="tabs">
+        <button data-mode="ai" class="on"><svg viewBox="0 0 24 24"><rect x="4" y="7" width="16" height="12" rx="3"/><path d="M12 3v4M9 12h.01M15 12h.01"/></svg>Contre Claude</button>
+        <button data-mode="online"><svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><circle cx="17" cy="9" r="2.5"/><path d="M17 14.5a5 5 0 0 1 4.5 5"/></svg>En ligne<span id="onlineBadge" class="badge hidden"></span></button>
+      </div>
+
+      <!-- ===== En ligne ===== -->
+      <div id="onlineCard" class="card hidden">
+        <form id="joinForm" class="join">
+          <div class="lbl">Ton pseudo</div>
+          <div class="join-row">
+            <input id="pseudo" maxlength="16" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="ex : Magnus" />
+            <button class="primary" type="submit">Entrer</button>
+          </div>
+          <div id="joinErr" class="err"></div>
+        </form>
+
+        <div id="lobby" class="hidden">
+          <div class="me-row">
+            <div class="avatar you sm" id="meAvatar">?</div>
+            <b id="meName"></b>
+            <button id="leaveBtn" class="ghost-btn">Quitter</button>
+          </div>
+          <div id="incoming" class="incoming"></div>
+          <div id="gameBar" class="game-bar hidden">
+            <span>Partie contre <b id="oppName"></b></span>
+            <span id="oppAway" class="away hidden">déconnecté…</span>
+          </div>
+          <div class="lbl list-lbl">En ligne <span id="playerCount"></span></div>
+          <ul id="playerList" class="plist"></ul>
+        </div>
+      </div>
+
+      <!-- ===== Contre Claude ===== -->
+      <div class="card ai-only" id="aiCard">
         <div class="lbl">Niveau</div>
         <div id="levels" class="levels"></div>
         <div id="levelDesc" class="desc"></div>
@@ -54,7 +87,7 @@
         <button id="newGame" class="primary">Nouvelle partie</button>
       </div>
 
-      <div class="card msg">
+      <div class="card msg" id="msgCard">
         <div class="avatar ai sm">C</div>
         <p id="bubble">Choisis un niveau et lance la partie.</p>
       </div>
@@ -63,7 +96,7 @@
         <div class="moves-head">
           <div class="lbl">Coups</div>
           <div class="tools">
-            <button id="undo" class="icon" title="Annuler"><svg viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg></button>
+            <button id="undo" class="icon ai-only" title="Annuler"><svg viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg></button>
             <button id="flip" class="icon" title="Retourner"><svg viewBox="0 0 24 24"><path d="m17 3 4 4-4 4"/><path d="M3 7h18"/><path d="m7 21-4-4 4-4"/><path d="M21 17H3"/></svg></button>
             <button id="copyPgn" class="icon" title="Copier PGN"><svg viewBox="0 0 24 24"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg></button>
             <button id="resign" class="icon danger" title="Abandonner"><svg viewBox="0 0 24 24"><path d="M4 22V4"/><path d="M4 4h13l-2 4 2 4H4"/></svg></button>

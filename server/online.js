@@ -1,0 +1,174 @@
+// Mode en ligne : joueurs et parties gardés en mémoire uniquement (aucune base de données).
+// Tout est effacé au redémarrage du serveur. Communication : Server-Sent Events + POST.
+import { randomBytes } from 'node:crypto';
+import { Chess } from '../public/chess.js';
+
+const players = new Map(); // id -> joueur
+const byToken = new Map(); // token -> joueur
+const games = new Map(); // id -> partie
+const GRACE_MS = 25_000; // délai avant de considérer un joueur déconnecté comme parti
+const NAME_RE = /^[\p{L}\p{N}_\-. ]{2,16}$/u;
+
+const rid = (n = 9) => randomBytes(n).toString('base64url');
+
+function emit(p, event, data) {
+  if (!p?.res) return;
+  try { p.res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`); } catch {}
+}
+
+const publicList = () => [...players.values()].map((p) => ({ id: p.id, name: p.name, status: p.gameId ? 'playing' : 'idle', away: !p.res }));
+let listTimer = null;
+function broadcastPlayers() { // regroupe les mises à jour rapprochées
+  if (listTimer) return;
+  listTimer = setTimeout(() => { listTimer = null; const list = publicList(); for (const p of players.values()) emit(p, 'players', list); }, 120);
+}
+
+function gameView(g, p) {
+  const color = g.white === p.id ? 'w' : 'b';
+  const opp = players.get(color === 'w' ? g.black : g.white);
+  return { gameId: g.id, color, opp: { id: opp?.id, name: opp?.name || '?' }, moves: g.chess.history.map((m) => m.uci) };
+}
+
+function endGame(g, winner, reason) {
+  if (g.over) return;
+  g.over = true;
+  for (const id of [g.white, g.black]) {
+    const p = players.get(id);
+    if (p) { p.gameId = null; emit(p, 'end', { gameId: g.id, winner, reason }); }
+  }
+  games.delete(g.id);
+  broadcastPlayers();
+}
+
+function removePlayer(p, reason = 'déconnexion') {
+  if (!players.has(p.id)) return;
+  const g = p.gameId && games.get(p.gameId);
+  if (g) endGame(g, g.white === p.id ? 'b' : 'w', reason);
+  try { p.res?.end(); } catch {}
+  players.delete(p.id);
+  byToken.delete(p.token);
+  for (const o of players.values()) if (o.incoming.delete(p.id)) emit(o, 'challenge-cancel', { from: p.id });
+  broadcastPlayers();
+}
+
+const fail = (status, error) => Object.assign(new Error(error), { status });
+function auth(body) {
+  const p = byToken.get(String(body.token || ''));
+  if (!p) throw fail(401, 'Session expirée');
+  return p;
+}
+
+// Battement régulier pour garder les connexions ouvertes derrière le proxy Railway
+setInterval(() => { for (const p of players.values()) if (p.res) try { p.res.write(': ping\n\n'); } catch {} }, 20_000).unref();
+
+export async function handleOnline(req, res, url, readBody, send) {
+  const path = url.pathname;
+  if (!path.startsWith('/api/online/')) return false;
+  const action = path.slice('/api/online/'.length);
+
+  // ----- flux d'événements -----
+  if (action === 'stream' && req.method === 'GET') {
+    const p = byToken.get(url.searchParams.get('token') || '');
+    res.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-cache, no-transform', connection: 'keep-alive', 'x-accel-buffering': 'no' });
+    if (!p) { res.write('retry: 3600000\n'); res.end('event: expired\ndata: {}\n\n'); return true; }
+    if (p.res && p.res !== res) try { p.res.end(); } catch {}
+    p.res = res;
+    clearTimeout(p.leaveTimer);
+    const g = p.gameId && games.get(p.gameId);
+    emit(p, 'hello', { me: { id: p.id, name: p.name }, players: publicList(), game: g ? gameView(g, p) : null, incoming: [...p.incoming].map((id) => ({ from: id, name: players.get(id)?.name })).filter((c) => c.name) });
+    if (g) emit(players.get(g.white === p.id ? g.black : g.white), 'opp-status', { away: false });
+    broadcastPlayers();
+    req.on('close', () => {
+      if (p.res !== res) return;
+      p.res = null;
+      const g2 = p.gameId && games.get(p.gameId);
+      if (g2) emit(players.get(g2.white === p.id ? g2.black : g2.white), 'opp-status', { away: true });
+      broadcastPlayers();
+      p.leaveTimer = setTimeout(() => { if (!p.res) removePlayer(p); }, GRACE_MS);
+    });
+    return true;
+  }
+
+  if (req.method !== 'POST') { send(res, 405, { error: 'Méthode non autorisée' }); return true; }
+  const body = await readBody(req);
+
+  if (action === 'join') {
+    const name = String(body.name || '').trim().replace(/\s+/g, ' ');
+    if (!NAME_RE.test(name)) throw fail(400, 'Pseudo : 2 à 16 caractères (lettres, chiffres, _ - .)');
+    if ([...players.values()].some((p) => p.name.toLowerCase() === name.toLowerCase())) throw fail(409, 'Pseudo déjà pris');
+    if (players.size >= 500) throw fail(503, 'Trop de joueurs connectés');
+    const p = { id: rid(6), token: rid(18), name, res: null, gameId: null, incoming: new Set() };
+    players.set(p.id, p);
+    byToken.set(p.token, p);
+    p.leaveTimer = setTimeout(() => { if (!p.res) removePlayer(p); }, GRACE_MS);
+    broadcastPlayers();
+    send(res, 200, { id: p.id, token: p.token, name: p.name });
+    return true;
+  }
+
+  const p = auth(body);
+
+  if (action === 'leave') { removePlayer(p, 'abandon'); send(res, 200, { ok: true }); return true; }
+
+  if (action === 'challenge') {
+    const to = players.get(String(body.to));
+    if (!to || to === p) throw fail(404, 'Joueur introuvable');
+    if (p.gameId) throw fail(409, 'Tu es déjà en partie');
+    if (to.gameId) throw fail(409, `${to.name} est déjà en partie`);
+    if (!to.incoming.has(p.id)) { to.incoming.add(p.id); emit(to, 'challenge', { from: p.id, name: p.name }); }
+    send(res, 200, { ok: true });
+    return true;
+  }
+
+  if (action === 'cancel') {
+    const to = players.get(String(body.to));
+    if (to?.incoming.delete(p.id)) emit(to, 'challenge-cancel', { from: p.id });
+    send(res, 200, { ok: true });
+    return true;
+  }
+
+  if (action === 'respond') {
+    const from = players.get(String(body.from));
+    const had = p.incoming.delete(String(body.from));
+    if (!from || !had) throw fail(404, 'Défi expiré');
+    if (!body.accept) { emit(from, 'declined', { by: p.id, name: p.name }); send(res, 200, { ok: true }); return true; }
+    if (p.gameId || from.gameId) throw fail(409, 'Un des joueurs est déjà en partie');
+    const whiteFirst = Math.random() < 0.5;
+    const g = { id: rid(6), white: whiteFirst ? from.id : p.id, black: whiteFirst ? p.id : from.id, chess: new Chess(), over: false };
+    games.set(g.id, g);
+    for (const x of [p, from]) {
+      x.gameId = g.id;
+      for (const id of x.incoming) emit(players.get(id), 'declined', { by: x.id, name: x.name });
+      x.incoming.clear();
+      for (const o of players.values()) if (o.incoming.delete(x.id)) emit(o, 'challenge-cancel', { from: x.id });
+      emit(x, 'start', gameView(g, x));
+    }
+    broadcastPlayers();
+    send(res, 200, { ok: true });
+    return true;
+  }
+
+  const g = p.gameId && games.get(p.gameId);
+  if (!g) throw fail(409, 'Aucune partie en cours');
+  const color = g.white === p.id ? 'w' : 'b';
+  const opp = players.get(color === 'w' ? g.black : g.white);
+
+  if (action === 'move') {
+    if (g.chess.turn() !== color) throw fail(409, "Ce n'est pas ton tour");
+    if (!g.chess.move(String(body.uci || ''))) throw fail(400, 'Coup illégal');
+    const moves = g.chess.history.map((m) => m.uci);
+    emit(p, 'move', { gameId: g.id, moves });
+    emit(opp, 'move', { gameId: g.id, moves });
+    const r = g.chess.result();
+    if (r.over) endGame(g, r.winner, r.reason);
+    send(res, 200, { ok: true });
+    return true;
+  }
+
+  if (action === 'resign') { endGame(g, color === 'w' ? 'b' : 'w', 'abandon'); send(res, 200, { ok: true }); return true; }
+
+  send(res, 404, { error: 'Action inconnue' });
+  return true;
+}
+
+export const onlineCount = () => players.size;

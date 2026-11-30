@@ -145,8 +145,61 @@ button.danger.armed { background: rgba(224, 51, 74, .3); border-color: #e0334a; 
 .toast { position: fixed; left: 50%; bottom: 28px; transform: translate(-50%, 20px); padding: 10px 16px; border-radius: 10px; background: var(--card-solid); border: 1px solid var(--line2); font-size: 13px; opacity: 0; pointer-events: none; transition: .25s; z-index: 200; }
 .toast.show { opacity: 1; transform: translate(-50%, 0); }
 
+/* ---------- onglets ---------- */
+.tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 4px; border-radius: 14px; background: var(--card); border: 1px solid var(--line); backdrop-filter: blur(12px); }
+.tabs button { display: flex; align-items: center; justify-content: center; gap: 8px; border: none; background: none; color: var(--muted); font-weight: 600; padding: 10px 8px; border-radius: 10px; }
+.tabs button svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.tabs button.on { background: rgba(255,255,255,.09); color: var(--text); box-shadow: inset 0 0 0 1px var(--line2); }
+.badge { min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: #4ade80; color: #062b14; font-size: 11px; font-weight: 800; display: grid; place-items: center; }
+
+/* ---------- en ligne ---------- */
+.join-row { display: flex; gap: 8px; }
+.join-row .primary { width: auto; padding: 0 18px; }
+input { flex: 1; min-width: 0; background: rgba(0,0,0,.25); border: 1px solid var(--line2); color: var(--text); border-radius: 10px; padding: 11px 12px; font: inherit; font-size: 16px; outline: none; transition: border-color .15s, box-shadow .15s; }
+input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(224, 138, 95, .2); }
+.err { color: #ff8a98; font-size: 12.5px; min-height: 18px; margin-top: 6px; }
+.me-row { display: flex; align-items: center; gap: 10px; padding-bottom: 14px; margin-bottom: 14px; border-bottom: 1px solid var(--line); }
+.me-row b { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ghost-btn { padding: 6px 12px; font-size: 12.5px; color: var(--muted); }
+.list-lbl span { color: var(--text); }
+.plist { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; max-height: 320px; overflow-y: auto; }
+.plist li { display: flex; align-items: center; gap: 10px; padding: 8px 8px 8px 10px; border-radius: 12px; background: rgba(255,255,255,.03); border: 1px solid var(--line); }
+.plist .pn { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.plist .st { font-size: 11.5px; color: var(--muted); }
+.plist .on-dot { width: 8px; height: 8px; border-radius: 50%; background: #4ade80; flex: none; }
+.plist .on-dot.busy { background: #fbbf24; } .plist .on-dot.away { background: #666; }
+.plist button { padding: 7px 12px; font-size: 12.5px; font-weight: 600; }
+.plist button.go { background: linear-gradient(135deg, var(--accent), #b65a35); border: none; color: #fff; }
+.plist .empty { justify-content: center; color: var(--muted); font-size: 13px; background: none; border-style: dashed; padding: 16px; }
+.incoming { display: flex; flex-direction: column; gap: 8px; }
+.incoming:not(:empty) { margin-bottom: 14px; }
+.inv { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-radius: 12px; background: rgba(224, 138, 95, .12); border: 1px solid rgba(224, 138, 95, .4); animation: pop .25s; }
+.inv span { flex: 1; font-size: 13px; } .inv b { color: #fff; }
+.inv button { padding: 7px 11px; font-size: 12.5px; font-weight: 600; }
+.inv .yes { background: #22c55e; border: none; color: #052e14; }
+.game-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 12px; margin-bottom: 14px; border-radius: 12px; background: rgba(74, 222, 128, .08); border: 1px solid rgba(74, 222, 128, .3); font-size: 13px; }
+.away { color: #fbbf24; font-size: 12px; }
+body.online-mode .ai-only { display: none !important; }
+
+/* ---------- téléphone ---------- */
 @media (max-width: 720px) {
-  .top { padding: 14px 16px; }
-  .layout { padding: 4px 10px 32px; gap: 16px; }
-  .board-frame { padding: 6px; border-radius: 14px; }
+  body { font-size: 13.5px; }
+  .top { padding: 12px 14px; }
+  .brand { font-size: 15px; } .logo { width: 30px; height: 30px; font-size: 17px; }
+  .health { padding: 5px 10px; font-size: 11px; }
+  .layout { padding: 0 8px 28px; gap: 12px; }
+  .stage, .side { width: 100%; max-width: 620px; }
+  .stage { gap: 8px; }
+  .board-frame { padding: 5px; border-radius: 12px; }
+  .board { border-radius: 8px; }
+  .player { padding: 7px 10px; border-radius: 12px; }
+  .avatar { width: 32px; height: 32px; border-radius: 9px; }
+  .card { padding: 14px; border-radius: 14px; }
+  .coord { font-size: 9px; }
+  .moves { max-height: 180px; }
+  .promo-choices button { width: 62px; height: 62px; }
+  .modal-box { margin: 0 16px; padding: 24px 20px; }
+  body.in-lobby .side { order: -1; }
+  body.in-lobby .moves-card { display: none; } /* sur téléphone : la liste des joueurs passe avant l'échiquier */
 }
+@media (max-width: 380px) { .tabs button svg { display: none; } }

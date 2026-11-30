@@ -4,6 +4,7 @@ import { join, extname, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { aiMove, LEVELS, hasKey } from './ai.js';
 import { stockfish } from './stockfish.js';
+import { handleOnline, onlineCount } from './online.js';
 
 const PUBLIC = fileURLToPath(new URL('../public/', import.meta.url));
 const PORT = process.env.PORT || 3000;
@@ -25,8 +26,9 @@ http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://x');
   try {
     if (url.pathname === '/api/health') {
-      return send(res, 200, { ok: true, claude: hasKey(), stockfish: stockfish.available() });
+      return send(res, 200, { ok: true, claude: hasKey(), stockfish: stockfish.available(), online: onlineCount() });
     }
+    if (await handleOnline(req, res, url, readBody, send)) return;
     if (url.pathname === '/api/levels') {
       return send(res, 200, Object.entries(LEVELS).map(([id, l]) => ({ id: +id, name: l.name, desc: l.desc })));
     }
@@ -45,7 +47,7 @@ http.createServer(async (req, res) => {
     if (!file) return send(res, 404, 'Introuvable', 'text/plain');
     return send(res, 200, file, TYPES[extname(rel)] || 'application/octet-stream');
   } catch (e) {
-    console.error(e);
+    if (!e.status || e.status >= 500) console.error(e);
     return send(res, e.status || 500, { error: e.message });
   }
 }).listen(PORT, () => {
