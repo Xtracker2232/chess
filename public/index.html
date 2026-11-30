@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Échecs contre Claude</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>♞</text></svg>" />
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+  <header>
+    <h1>♞ Échecs <span>contre Claude</span></h1>
+    <div id="health" class="health"></div>
+  </header>
+
+  <main>
+    <section class="board-wrap">
+      <div class="player top"><span class="avatar">🤖</span><span id="topName">Claude</span><span id="thinking" class="thinking hidden">réfléchit<span>.</span><span>.</span><span>.</span></span></div>
+      <div id="board" class="board" aria-label="Échiquier"></div>
+      <div class="player bottom"><span class="avatar">🙂</span><span>Vous</span><span id="status" class="status"></span></div>
+    </section>
+
+    <aside class="panel">
+      <div class="card">
+        <label class="lbl">Difficulté</label>
+        <div id="levels" class="levels"></div>
+        <p id="levelDesc" class="desc"></p>
+        <label class="lbl">Votre couleur</label>
+        <div class="seg" id="colors">
+          <button data-c="w" class="on">Blancs</button>
+          <button data-c="b">Noirs</button>
+          <button data-c="r">Hasard</button>
+        </div>
+        <button id="newGame" class="primary">Nouvelle partie</button>
+      </div>
+
+      <div class="card bubble-card">
+        <div class="bubble" id="bubble">Choisissez un niveau et lancez la partie. Bonne chance… vous en aurez besoin au dernier niveau 😏</div>
+      </div>
+
+      <div class="card">
+        <div class="row">
+          <button id="undo" title="Annuler le dernier coup">↶ Annuler</button>
+          <button id="flip" title="Retourner l'échiquier">⇅ Retourner</button>
+          <button id="resign" class="danger">🏳 Abandonner</button>
+        </div>
+        <ol id="moves" class="moves"></ol>
+        <button id="copyPgn" class="link">Copier la partie (PGN)</button>
+      </div>
+    </aside>
+  </main>
+
+  <div id="promo" class="modal hidden">
+    <div class="modal-box"><p>Promotion :</p><div id="promoChoices" class="promo-choices"></div></div>
+  </div>
+  <div id="over" class="modal hidden">
+    <div class="modal-box"><h2 id="overTitle"></h2><p id="overText"></p><button id="overNew" class="primary">Rejouer</button></div>
+  </div>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,13 @@
+{
+  "name": "claude-chess",
+  "version": "1.0.0",
+  "description": "Jeu d'échecs en ligne contre Claude (API Anthropic) avec 5 niveaux, dont un niveau Grand Maître propulsé par Stockfish.",
+  "type": "module",
+  "main": "server/index.js",
+  "scripts": {
+    "start": "node server/index.js",
+    "test": "node test/perft.test.mjs"
+  },
+  "engines": { "node": ">=20" },
+  "license": "MIT"
+}
