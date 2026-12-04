@@ -1,4 +1,4 @@
-import { Chess, colorOf } from '/chess.js';
+import { Chess, colorOf, sqIndex } from '/chess.js';
 import { pieceSrc } from '/pieces.js';
 
 const GLYPH = { k: '♚', q: '♛', r: '♜', b: '♝', n: '♞', p: '♟' };
@@ -11,6 +11,7 @@ const boardEl = $('board');
 const S = { mode: 'ai', game: new Chess(), color: 'w', colorPick: 'w', level: 2, flipped: false, selected: null, busy: false, gid: 0, over: false, levels: [], glyph: false };
 // état du mode en ligne
 const W = { id: null, es: null, list: [], snap: null, snapAt: 0, timer: null };
+const L = { sub: 'coach', level: 2, colorPick: 'w', coach: false, coachMoves: null, coachColor: 'w', marks: {}, feedback: null, hint: null, lastGame: null, review: null, rgid: 0 };
 const C = { key: null, msgs: [] }; // discussion de la partie affichée
 const R = { user: null, es: null, tcs: null, tc: (() => { try { return localStorage.getItem('rk-tc') || '3+2'; } catch { return '3+2'; } })(), queue: null, game: null, clock: null, clockAt: 0, oppOnline: true, board: [], history: [] };
 const O = { token: null, me: null, es: null, players: [], incoming: [], sent: new Set(), game: null, lastOpp: null, oppAway: false, viewers: 0 };
@@ -54,6 +55,7 @@ function render() {
     if (last && (last.from === i || last.to === i)) d.classList.add('last');
     if (S.selected === i) d.classList.add('sel');
     if (i === checkSq) d.classList.add('check');
+    if (S.mode === 'learn' && S.hint?.includes(i)) d.classList.add('hint');
     const t = targets.find((m) => m.to === i);
     if (t) d.classList.add('target', ...(t.captured ? ['cap'] : []));
     const p = g.state.board[i];
@@ -75,9 +77,19 @@ function render() {
   $('undo').disabled = S.busy || g.history.length === 0;
   $('resign').disabled = S.over || (online ? !O.game : ranked ? !R.game : g.history.length === 0);
   if (S.mode === 'watch') $('status').textContent = !W.snap ? '' : S.over ? 'Terminé' : `Trait aux ${g.turn() === 'w' ? 'Blancs' : 'Noirs'}`;
+  else if (S.mode === 'learn' && L.sub === 'review') $('status').textContent = '';
   else if (ranked && !R.game) $('status').textContent = S.over ? 'Terminé' : '';
   else $('status').textContent = S.over ? 'Terminé' : g.inCheck() && g.turn() === S.color ? 'Échec !' : g.turn() === S.color && !S.busy ? 'À toi' : '';
-  if (ranked) {
+  if (S.mode === 'learn') {
+    const bw = (S.color === 'w') !== S.flipped;
+    let top, bot;
+    if (L.sub === 'review') {
+      const nm = L.review?.names || { w: 'Blancs', b: 'Noirs' };
+      top = bw ? nm.b : nm.w; bot = bw ? nm.w : nm.b;
+    } else { top = `Ordinateur · ${['', 'Facile', 'Moyen', 'Fort', 'Expert'][L.level]}`; bot = 'Vous'; }
+    $('topName').textContent = top; $('topAvatar').textContent = L.sub === 'review' ? initial(top) : 'IA';
+    $('botName').textContent = bot; $('botAvatar').textContent = initial(bot);
+  } else if (ranked) {
     const opp = R.game?.opp, me = R.game?.me || R.user;
     const oppName = opp ? `${opp.username} (${opp.rating})` : 'Adversaire';
     $('topName').textContent = oppName + (R.game && !R.oppOnline ? ' · déconnecté' : '');
@@ -132,7 +144,19 @@ function renderMaterial() {
 }
 
 function renderMoves() {
+  if (S.mode === 'learn' && L.sub === 'review' && L.review && !L.review.loading) return renderReviewMoves();
   const h = S.game.history;
+  if (S.mode === 'learn' && L.sub === 'coach') {
+    const ol = $('moves'), mk = (i) => (L.marks[i + 1] ? `<span class="mk ${L.marks[i + 1]}">${MARK[L.marks[i + 1]] || ''}</span>` : '');
+    ol.innerHTML = '';
+    for (let i = 0; i < h.length; i += 2) {
+      const li = document.createElement('li');
+      li.innerHTML = `<span class="n">${i / 2 + 1}</span><span class="m ${i === h.length - 1 ? 'cur' : ''}">${h[i].san}${mk(i)}</span><span class="m ${i + 1 === h.length - 1 ? 'cur' : ''}">${h[i + 1] ? h[i + 1].san + mk(i + 1) : ''}</span>`;
+      ol.appendChild(li);
+    }
+    ol.scrollTop = ol.scrollHeight;
+    return;
+  }
   const ol = $('moves');
   ol.innerHTML = '';
   for (let i = 0; i < h.length; i += 2) {
@@ -160,11 +184,12 @@ function finish(res) {
   $('overNew').textContent = online ? 'Revanche' : 'Rejouer';
   $('overTitle').textContent = title;
   $('overText').textContent = text;
+  rememberGame();
   setTimeout(() => $('over').classList.remove('hidden'), 400);
 }
 
 // ---------- coups ----------
-const canPlay = () => S.mode !== 'watch' && !S.busy && !S.over && S.game.turn() === S.color && (S.mode === 'ai' || (S.mode === 'online' && !!O.game) || (S.mode === 'ranked' && !!R.game));
+const canPlay = () => S.mode !== 'watch' && !S.busy && !S.over && S.game.turn() === S.color && (S.mode === 'ai' || (S.mode === 'learn' && L.sub === 'coach' && L.coach) || (S.mode === 'online' && !!O.game) || (S.mode === 'ranked' && !!R.game));
 
 function choosePromotion() {
   return new Promise((resolve) => {
@@ -188,7 +213,9 @@ async function tryMove(from, to) {
   S.selected = null;
   save();
   render();
-  if (S.mode === 'ranked') {
+  if (S.mode === 'learn') {
+    coachMove();
+  } else if (S.mode === 'ranked') {
     rkApi('move', { uci: mv.uci }).catch((e) => { toast(e.message); if (S.game.history.at(-1)?.uci === mv.uci) { S.game.undo(); render(); } });
   } else if (S.mode === 'online') {
     api('move', { uci: mv.uci }).catch((e) => { toast(e.message); if (S.game.history.at(-1)?.uci === mv.uci) { S.game.undo(); render(); } });
@@ -286,6 +313,7 @@ function setLevel(id) {
 
 $('newGame').onclick = newGame;
 $('overNew').onclick = () => {
+  if (S.mode === 'learn') { $('over').classList.add('hidden'); return coachStart(); }
   if (S.mode === 'ranked') { $('over').classList.add('hidden'); return rkQueue(); }
   if (S.mode !== 'online') return newGame();
   $('over').classList.add('hidden');
@@ -353,11 +381,15 @@ function setMode(m) {
   if (m !== 'online' && O.game) return toast('Partie en ligne en cours');
   if (m !== 'ranked' && R.game) return toast('Partie classée en cours');
   if (S.mode === 'watch') stopWatching();
+  if (S.mode === 'learn' && L.sub === 'coach' && L.coach) L.coachMoves = S.game.history.map((m) => m.uci);
+  else if (S.mode !== 'learn' && S.game.history.length) rememberGame();
   S.mode = m;
   try { const x = JSON.parse(sessionStorage.getItem('chess-online') || 'null'); if (x) sessionStorage.setItem('chess-online', JSON.stringify({ ...x, mode: m })); } catch {}
   document.body.classList.toggle('online-mode', m === 'online');
   document.body.classList.toggle('watch-mode', m === 'watch');
   document.body.classList.toggle('ranked-mode', m === 'ranked');
+  document.body.classList.toggle('learn-mode', m === 'learn');
+  $('learnCard').classList.toggle('hidden', m !== 'learn');
   $('rankedCard').classList.toggle('hidden', m !== 'ranked');
   $('watchCard').classList.toggle('hidden', m !== 'watch');
   document.querySelectorAll('#tabs button').forEach((b) => b.classList.toggle('on', b.dataset.mode === m));
@@ -369,6 +401,9 @@ function setMode(m) {
     S.game = new Chess(); S.over = false; W.snap = null;
     say('Choisis une partie à regarder.');
     refreshGames(); render(); renderWatch();
+  } else if (m === 'learn') {
+    S.gid++; S.busy = false; S.selected = null; S.flipped = false;
+    setLearnSub(L.sub, true);
   } else if (m === 'ranked') {
     S.gid++; S.busy = false; S.selected = null; S.flipped = false;
     if (!R.game) { S.game = new Chess(); S.color = 'w'; S.over = false; say(R.user ? 'Choisis une cadence et lance une partie classée.' : 'Connecte-toi pour jouer en classé.'); }
@@ -663,6 +698,303 @@ $('watchLink').onclick = async () => {
   try { await navigator.clipboard.writeText(`${location.origin}/?regarder=${encodeURIComponent(W.id)}`); toast('Lien copié ✓'); } catch { toast('Copie impossible'); }
 };
 
+// ---------- apprentissage ----------
+const MARK = { best: '!', inaccuracy: '?!', mistake: '?', blunder: '??' };
+const CLS_LABEL = { best: 'Meilleur coup', excellent: 'Excellent', good: 'Bon coup', inaccuracy: 'Imprécision', mistake: 'Erreur', blunder: 'Gaffe' };
+const winPct = (cp) => 50 + 50 * (2 / (1 + Math.exp(-0.00368208 * cp)) - 1);
+const moveNum = (ply) => `${Math.ceil(ply / 2)}${ply % 2 ? '.' : '…'}`;
+
+function rememberGame() {
+  if (!S.game.history.length) return;
+  const names = S.mode === 'watch' && W.snap ? { w: W.snap.white, b: W.snap.black } : null;
+  L.lastGame = { moves: S.game.history.map((m) => m.uci), color: S.mode === 'watch' ? 'w' : S.color, names };
+}
+
+async function learnApi(action, body) {
+  const r = await fetch('/api/learn/' + action, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(d.error || 'Erreur serveur');
+  return d;
+}
+
+function setLearnSub(sub, entering = false) {
+  if (!entering && S.mode === 'learn' && L.sub === 'coach' && L.coach) L.coachMoves = S.game.history.map((m) => m.uci);
+  L.sub = sub;
+  document.querySelectorAll('#learnTabs button').forEach((b) => b.classList.toggle('on', b.dataset.sub === sub));
+  S.gid++; S.busy = false; S.selected = null; S.hint = null;
+  if (sub === 'coach') {
+    S.game = new Chess();
+    if (L.coach && L.coachMoves) { for (const u of L.coachMoves) S.game.move(u); S.color = L.coachColor; }
+    else S.color = 'w';
+    S.over = S.game.isGameOver();
+  } else if (L.review && !L.review.loading) { S.color = L.review.color; reviewGoto(L.review.ply, true); }
+  else { S.game = new Chess(); S.color = L.review?.color || 'w'; S.over = true; }
+  render(); renderLearn();
+}
+document.querySelectorAll('#learnTabs button').forEach((b) => (b.onclick = () => setLearnSub(b.dataset.sub)));
+
+// --- coach
+function coachStart() {
+  S.gid++;
+  S.game = new Chess();
+  S.color = L.colorPick === 'r' ? (Math.random() < 0.5 ? 'w' : 'b') : L.colorPick;
+  L.coachColor = S.color; L.coach = true; L.coachMoves = []; L.marks = {}; L.hint = null; S.hint = null;
+  L.feedback = { text: S.color === 'w' ? 'À toi de commencer ! Joue ton premier coup, je te dirai ce que j’en pense.' : 'L’ordinateur commence, à toi de répondre.' };
+  S.over = false; S.selected = null; S.busy = false; S.flipped = false;
+  $('over').classList.add('hidden');
+  render(); renderLearn();
+  if (S.color === 'b') coachMove(false);
+}
+
+async function coachMove(judge = true) {
+  const gid = S.gid;
+  S.busy = true; S.hint = null; L.hint = null;
+  if (judge) L.feedback = { loading: true };
+  render(); renderLearn();
+  try {
+    const d = await learnApi('coach', { moves: S.game.history.map((m) => m.uci), level: L.level, judge });
+    if (gid !== S.gid) return;
+    if (d.feedback) { L.marks[S.game.history.length] = d.feedback.cls; L.feedback = d.feedback; }
+    if (d.reply) S.game.move(d.reply.uci);
+  } catch (e) {
+    if (gid !== S.gid) return;
+    L.feedback = { text: `Le coach n'a pas pu répondre (${e.message}). Utilise « Reprendre » puis rejoue ton coup.` };
+  } finally {
+    if (gid === S.gid) { S.busy = false; L.coachMoves = S.game.history.map((m) => m.uci); render(); renderLearn(); }
+  }
+}
+
+$('lnStart').onclick = coachStart;
+$('lnNew').onclick = () => { L.coach = false; L.coachMoves = null; S.game = new Chess(); S.over = false; S.hint = null; render(); renderLearn(); };
+document.querySelectorAll('#lnLevels button').forEach((b) => (b.onclick = () => { L.level = +b.dataset.lv; document.querySelectorAll('#lnLevels button').forEach((x) => x.classList.toggle('on', x === b)); }));
+document.querySelectorAll('#lnColors button').forEach((b) => (b.onclick = () => { L.colorPick = b.dataset.c; document.querySelectorAll('#lnColors button').forEach((x) => x.classList.toggle('on', x === b)); }));
+
+$('lnHint').onclick = async () => {
+  if (!canPlay()) return;
+  if (L.hint && S.hint?.length === 1) { // 2e clic : on dévoile le coup
+    S.hint = [L.hint.from, L.hint.to];
+    L.feedback = { text: `${L.hint.text}`, reveal: L.hint.san };
+    render(); renderLearn(); return;
+  }
+  const gid = S.gid;
+  $('lnHint').disabled = true;
+  try {
+    const d = await learnApi('hint', { moves: S.game.history.map((m) => m.uci) });
+    if (gid !== S.gid) return;
+    L.hint = d; S.hint = [d.from];
+    L.feedback = { text: d.text, hintNote: 'Clique encore sur « Indice » pour voir le coup.' };
+    render(); renderLearn();
+  } catch (e) { toast(e.message); }
+  finally { $('lnHint').disabled = false; }
+};
+
+$('lnTakeback').onclick = () => {
+  if (S.busy || !S.game.history.length) return;
+  S.gid++;
+  const undoOne = () => { delete L.marks[S.game.history.length]; S.game.undo(); };
+  if (S.game.turn() === S.color) undoOne(); // dernier coup = l'ordinateur
+  if (S.game.history.length && S.game.turn() !== S.color) undoOne(); // puis le tien
+  if (S.game.turn() !== S.color && !S.game.history.length) { /* les Noirs : l'ordinateur rejoue son 1er coup */ }
+  S.over = false; S.hint = null; L.hint = null; S.selected = null;
+  L.feedback = { text: 'Coup repris. Cherche une meilleure idée !' };
+  $('over').classList.add('hidden');
+  L.coachMoves = S.game.history.map((m) => m.uci);
+  render(); renderLearn();
+  if (S.game.turn() !== S.color) coachMove(false);
+};
+$('lnAnalyze').onclick = () => {
+  if (!S.game.history.length) return toast('Joue quelques coups d’abord');
+  L.coachMoves = S.game.history.map((m) => m.uci);
+  startReview(L.coachMoves, S.color);
+};
+
+// --- analyse de partie
+function parsePgn(text) {
+  const clean = String(text).replace(/\[[^\]]*\]/g, ' ').replace(/\{[^}]*\}/g, ' ').replace(/\([^)]*\)/g, ' ').replace(/\$\d+/g, ' ')
+    .replace(/\d+\.(\.\.)?/g, ' ').replace(/(1-0|0-1|1\/2-1\/2|\*)\s*$/, ' ');
+  const g = new Chess();
+  for (const tok of clean.split(/\s+/).filter(Boolean)) {
+    if (!g.move(tok.replace(/[!?]+$/, ''))) throw new Error(`Coup illisible : ${tok}`);
+  }
+  return g.history.map((m) => m.uci);
+}
+
+async function startReview(moves, color = 'w', names = null) {
+  if (!moves?.length) return toast('Aucun coup à analyser');
+  if (S.mode !== 'learn') setMode('learn');
+  const g = new Chess(), sans = [];
+  for (const u of moves) { const m = g.move(u); if (!m) break; sans.push(m.san); }
+  moves = moves.slice(0, sans.length);
+  const gid = ++L.rgid;
+  L.review = { moves, sans, color, names, evals: new Array(moves.length + 1), cls: [], ply: moves.length, loading: true, done: 0, comments: {}, moments: [] };
+  setLearnSub('review');
+  const n = moves.length;
+  try {
+    for (let from = 0; from <= n; from += 8) {
+      const to = Math.min(n, from + 7);
+      const r = await learnApi('evals', { moves, from, to });
+      if (gid !== L.rgid) return;
+      for (const e of r) L.review.evals[e.ply] = e;
+      L.review.done = to + 1;
+      renderLearn();
+    }
+  } catch (e) { if (gid === L.rgid) { toast(e.message); L.review = null; renderLearn(); } return; }
+  const R2 = L.review, acc = { w: [], b: [] }, cnt = { w: {}, b: {} };
+  for (let i = 1; i <= n; i++) {
+    const side = i % 2 ? 'w' : 'b', sign = side === 'w' ? 1 : -1;
+    const before = R2.evals[i - 1], after = R2.evals[i];
+    const loss = Math.max(0, winPct(sign * before.cp) - winPct(sign * after.cp));
+    const cls = moves[i - 1] === before.best ? 'best' : loss >= 30 ? 'blunder' : loss >= 20 ? 'mistake' : loss >= 10 ? 'inaccuracy' : loss < 2 ? 'excellent' : 'good';
+    R2.cls[i] = cls; R2.evals[i].loss = loss;
+    acc[side].push(Math.max(0, Math.min(100, 103.1668 * Math.exp(-0.04354 * loss) - 3.1669)));
+    cnt[side][cls] = (cnt[side][cls] || 0) + 1;
+  }
+  const avg = (a) => (a.length ? Math.round(a.reduce((x, y) => x + y, 0) / a.length) : null);
+  R2.acc = { w: avg(acc.w), b: avg(acc.b) }; R2.cnt = cnt;
+  R2.moments = [];
+  for (let i = 1; i <= n; i++) if (['blunder', 'mistake', 'inaccuracy'].includes(R2.cls[i])) R2.moments.push(i);
+  R2.loading = false;
+  const firstBad = R2.moments.find((i) => R2.cls[i] !== 'inaccuracy');
+  reviewGoto(firstBad || n);
+  // explications de l'IA pour les plus grosses erreurs
+  const top = R2.moments.filter((i) => R2.cls[i] !== 'inaccuracy').sort((a, b) => R2.evals[b].loss - R2.evals[a].loss).slice(0, 6);
+  if (top.length) {
+    R2.explaining = true; renderLearn();
+    try {
+      const d = await learnApi('explain', { moves, moments: top.map((i) => ({ ply: i, cls: R2.cls[i], best: R2.evals[i - 1].best, before: R2.evals[i - 1].cp, after: R2.evals[i].cp })) });
+      if (gid === L.rgid) R2.comments = d.comments || {};
+    } catch {}
+    if (gid === L.rgid) { R2.explaining = false; renderLearn(); }
+  }
+}
+
+function reviewGoto(ply, quiet = false) {
+  const R2 = L.review;
+  if (!R2 || R2.loading) return;
+  R2.ply = Math.max(0, Math.min(R2.moves.length, ply));
+  S.game = new Chess();
+  for (const u of R2.moves.slice(0, R2.ply)) S.game.move(u);
+  S.over = true; S.selected = null; S.color = R2.color;
+  const cls = R2.cls[R2.ply], best = R2.evals[R2.ply - 1]?.best;
+  S.hint = R2.ply && best && ['inaccuracy', 'mistake', 'blunder'].includes(cls) ? [sqIndex(best.slice(0, 2)), sqIndex(best.slice(2, 4))] : null;
+  if (!quiet) { render(); renderLearn(); }
+}
+
+function renderReviewMoves() {
+  const R2 = L.review, ol = $('moves');
+  ol.innerHTML = '';
+  const cell = (i) => (i <= R2.sans.length ? `<span class="m ${i === R2.ply ? 'cur' : ''}" data-ply="${i}">${R2.sans[i - 1]}${MARK[R2.cls[i]] && R2.cls[i] !== 'best' ? `<span class="mk ${R2.cls[i]}">${MARK[R2.cls[i]]}</span>` : ''}</span>` : '<span class="m"></span>');
+  for (let i = 1; i <= R2.sans.length; i += 2) {
+    const li = document.createElement('li');
+    li.innerHTML = `<span class="n">${(i + 1) / 2}</span>${cell(i)}${cell(i + 1)}`;
+    ol.appendChild(li);
+  }
+  ol.querySelector('.cur')?.scrollIntoView({ block: 'nearest' });
+}
+$('moves').addEventListener('click', (e) => { const m = e.target.closest('[data-ply]'); if (m && S.mode === 'learn' && L.sub === 'review') reviewGoto(+m.dataset.ply); });
+
+function renderGraph() {
+  const R2 = L.review, n = R2.moves.length || 1;
+  const pts = R2.evals.map((e, i) => [(i / n) * 300, 70 - (winPct(Math.max(-1500, Math.min(1500, e.cp))) / 100) * 70]);
+  const line = pts.map((p) => p.map((v) => v.toFixed(1)).join(',')).join(' ');
+  const dots = R2.moments.filter((i) => R2.cls[i] !== 'inaccuracy').map((i) => `<circle cx="${pts[i][0].toFixed(1)}" cy="${pts[i][1].toFixed(1)}" r="3" fill="${R2.cls[i] === 'blunder' ? '#ff6b7f' : '#fb923c'}"/>`).join('');
+  const x = (R2.ply / n) * 300;
+  $('lnGraph').innerHTML = `<path d="M0,70 L${line.replace(/ /g, ' L')} L300,70 Z" fill="#e9e6e0"/><line x1="0" y1="35" x2="300" y2="35" stroke="#888" stroke-width=".5" stroke-dasharray="3 3"/>${dots}<line x1="${x}" y1="0" x2="${x}" y2="70" stroke="var(--accent)" stroke-width="1.5"/>`;
+}
+$('lnGraph').addEventListener('click', (e) => {
+  if (!L.review || L.review.loading) return;
+  const r = $('lnGraph').getBoundingClientRect();
+  reviewGoto(Math.round(((e.clientX - r.left) / r.width) * L.review.moves.length));
+});
+document.querySelectorAll('[data-nav]').forEach((b) => (b.onclick = () => {
+  const R2 = L.review; if (!R2) return;
+  reviewGoto({ first: 0, prev: R2.ply - 1, next: R2.ply + 1, last: R2.moves.length }[b.dataset.nav]);
+}));
+window.addEventListener('keydown', (e) => {
+  if (S.mode !== 'learn' || L.sub !== 'review' || !L.review || L.review.loading || /INPUT|TEXTAREA/.test(document.activeElement?.tagName)) return;
+  if (e.key === 'ArrowLeft') { reviewGoto(L.review.ply - 1); e.preventDefault(); }
+  if (e.key === 'ArrowRight') { reviewGoto(L.review.ply + 1); e.preventDefault(); }
+});
+$('lnMoments').onclick = (e) => { const li = e.target.closest('[data-ply]'); if (li) reviewGoto(+li.dataset.ply); };
+$('lnBack').onclick = () => { L.rgid++; L.review = null; S.game = new Chess(); S.hint = null; render(); renderLearn(); refreshBoards(); };
+$('lnCurrent').onclick = () => L.lastGame && startReview(L.lastGame.moves, L.lastGame.color, L.lastGame.names);
+$('lnPgnGo').onclick = () => { try { startReview(parsePgn($('lnPgn').value), 'w'); } catch (e) { toast(e.message); } };
+$('lnRanked').onclick = (e) => {
+  const b = e.target.closest('[data-rg]'); if (!b) return;
+  const g = R.history.find((x) => x.id === b.dataset.rg); if (!g?.moves) return;
+  startReview(g.moves.split(' '), g.white_id === R.user?.id ? 'w' : 'b', { w: g.white_name, b: g.black_name });
+};
+$('overAnalyze').onclick = () => {
+  rememberGame();
+  $('over').classList.add('hidden');
+  if (L.lastGame) startReview(L.lastGame.moves, L.lastGame.color, L.lastGame.names);
+};
+
+function feedbackHTML(f) {
+  if (!f) return '<span class="muted">Le coach commentera ton prochain coup.</span>';
+  if (f.loading) return '<div class="spinner"></div><span>Le coach regarde ton coup…</span>';
+  if (!f.cls) return `${esc(f.text)}${f.reveal ? `<div class="fb-best">Le coup : <b>${esc(f.reveal)}</b></div>` : ''}${f.hintNote ? `<div class="fb-best">${esc(f.hintNote)}</div>` : ''}`;
+  return `<div class="fb-head"><span class="fb-move">${esc(f.san || '')}</span><span class="cls ${f.cls}">${esc(f.label)}</span><span class="fb-eval">${esc(f.eval || '')}</span></div>${esc(f.text || '')}${!['best', 'excellent'].includes(f.cls) && f.bestSan ? `<div class="fb-best">Meilleur coup : <b>${esc(f.bestSan)}</b></div>` : ''}`;
+}
+
+function renderLearn() {
+  if (S.mode !== 'learn') return;
+  const coach = L.sub === 'coach';
+  $('lnCoach').classList.toggle('hidden', !coach);
+  $('lnReview').classList.toggle('hidden', coach);
+  document.body.classList.toggle('learn-pick', (coach && !L.coach) || (!coach && !L.review));
+  if (coach) {
+    $('lnSetup').classList.toggle('hidden', L.coach);
+    $('lnPlay').classList.toggle('hidden', !L.coach);
+    const fb = $('lnFeedback');
+    fb.className = 'feedback ' + (L.feedback?.cls || '') + (L.feedback?.loading ? ' muted' : '');
+    fb.innerHTML = feedbackHTML(L.feedback);
+    $('lnHint').disabled = !canPlay();
+    $('lnTakeback').disabled = S.busy || !S.game.history.length;
+    return;
+  }
+  const R2 = L.review;
+  $('lnPick').classList.toggle('hidden', !!R2);
+  $('lnProgress').classList.toggle('hidden', !R2 || !R2.loading);
+  $('lnResult').classList.toggle('hidden', !R2 || R2.loading);
+  if (!R2) {
+    $('lnCurrent').disabled = !L.lastGame;
+    $('lnCurrent').textContent = L.lastGame ? `Analyser ma dernière partie (${Math.ceil(L.lastGame.moves.length / 2)} coups)` : 'Joue une partie pour pouvoir l’analyser';
+    const list = (R.history || []).filter((g) => g.moves);
+    $('lnRankedWrap').classList.toggle('hidden', !list.length);
+    $('lnRanked').innerHTML = list.map((g) => {
+      const white = g.white_id === R.user?.id;
+      const score = g.result === '1/2-1/2' ? 'n' : (g.result === '1-0') === white ? 'v' : 'd';
+      return `<li><span class="res ${score}">${{ v: 'V', n: 'N', d: 'D' }[score]}</span><span class="who">${esc((white ? g.black_name : g.white_name) || '?')} <span class="tc">· ${esc(g.time_control)}</span></span><button class="ghost-btn" data-rg="${esc(g.id)}">Analyser</button></li>`;
+    }).join('');
+    return;
+  }
+  if (R2.loading) {
+    const total = R2.moves.length + 1;
+    $('lnProgText').textContent = `Analyse de ${R2.moves.length} demi-coups… ${Math.min(100, Math.round((R2.done / total) * 100))} %`;
+    $('lnBar').style.width = `${(R2.done / total) * 100}%`;
+    return;
+  }
+  for (const c of ['w', 'b']) {
+    $(c === 'w' ? 'lnAccW' : 'lnAccB').textContent = R2.acc[c] != null ? `${R2.acc[c]} %` : '–';
+    const k = R2.cnt[c];
+    $(c === 'w' ? 'lnCntW' : 'lnCntB').innerHTML = `<span class="mk blunder">${k.blunder || 0} ??</span><span class="mk mistake">${k.mistake || 0} ?</span><span class="mk inaccuracy">${k.inaccuracy || 0} ?!</span>`;
+  }
+  renderGraph();
+  const p = R2.ply, info = $('lnMoveInfo');
+  if (!p) { info.className = 'feedback'; info.innerHTML = 'Position de départ. Utilise ◀ ▶, les flèches du clavier ou clique sur le graphique.'; }
+  else {
+    const cls = R2.cls[p], e = R2.evals[p], before = R2.evals[p - 1];
+    const comment = R2.comments[p];
+    info.className = 'feedback ' + cls;
+    info.innerHTML = `<div class="fb-head"><span class="fb-move">${moveNum(p)} ${esc(R2.sans[p - 1])}</span><span class="cls ${cls}">${CLS_LABEL[cls]}</span><span class="fb-eval">${esc(e.disp)}</span></div>`
+      + (comment ? esc(comment) : R2.explaining && R2.moments.includes(p) && cls !== 'inaccuracy' ? '<span class="muted">Le coach rédige son explication…</span>' : '')
+      + (!['best', 'excellent'].includes(cls) && before.bestSan ? `<div class="fb-best">Meilleur coup : <b>${esc(before.bestSan)}</b> (en vert sur l'échiquier)</div>` : '');
+  }
+  $('lnMoments').innerHTML = R2.moments.length ? R2.moments.map((i) => `<li data-ply="${i}" class="${i === p ? 'cur' : ''}"><div class="mm-head"><b>${moveNum(i)} ${esc(R2.sans[i - 1])}</b><span class="cls ${R2.cls[i]}">${CLS_LABEL[R2.cls[i]]}</span><span class="tc">${i % 2 ? 'Blancs' : 'Noirs'}</span></div>${R2.comments[i] ? `<p>${esc(R2.comments[i])}</p>` : ''}</li>`).join('')
+    : '<li class="empty">Aucune erreur notable, bravo !</li>';
+}
+
 // ---------- discussion de partie ----------
 const TAG_CLASS = { BLANC: 'w', NOIR: 'b', SPECTATEUR: 's' };
 function chatReset(key, msgs = []) { C.key = key; C.msgs = [...(msgs || [])]; renderChat(); }
@@ -910,6 +1242,7 @@ function finishRanked(d) {
   $('overTitle').textContent = title;
   $('overText').textContent = text;
   $('overNew').textContent = 'Nouvelle partie';
+  rememberGame();
   say(title === 'Partie annulée' ? 'Partie annulée.' : `${title} · ${d.reason}.`);
   setTimeout(() => $('over').classList.remove('hidden'), 400);
   render(); renderRanked(); renderAccount(); refreshBoards();
@@ -930,6 +1263,7 @@ async function refreshBoards() {
   try { R.board = await (await fetch('/api/ranked/leaderboard')).json(); } catch {}
   if (R.user) { try { const r = await fetch('/api/ranked/history'); if (r.ok) R.history = await r.json(); } catch {} } else R.history = [];
   renderRanked();
+  renderLearn();
 }
 
 function renderRanked() {

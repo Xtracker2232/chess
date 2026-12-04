@@ -46,6 +46,7 @@
         <button data-mode="ai" class="on"><svg viewBox="0 0 24 24"><rect x="4" y="7" width="16" height="12" rx="3"/><path d="M12 3v4M9 12h.01M15 12h.01"/></svg>Contre l'IA</button>
         <button data-mode="online"><svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><circle cx="17" cy="9" r="2.5"/><path d="M17 14.5a5 5 0 0 1 4.5 5"/></svg>En ligne<span id="onlineBadge" class="badge hidden"></span></button>
         <button data-mode="ranked"><svg viewBox="0 0 24 24"><path d="M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0V4Z"/><path d="M17 5h3v2a4 4 0 0 1-3 3.9M7 5H4v2a4 4 0 0 0 3 3.9"/></svg>Classé</button>
+        <button data-mode="learn"><svg viewBox="0 0 24 24"><path d="M2 9 12 4l10 5-10 5L2 9Z"/><path d="M6 11v5c0 1.7 2.7 3 6 3s6-1.3 6-3v-5"/><path d="M22 9v5"/></svg>Apprendre</button>
         <button data-mode="watch"><svg viewBox="0 0 24 24"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg>Regarder<span id="watchBadge" class="badge live hidden"></span></button>
       </div>
 
@@ -117,6 +118,60 @@
         </div>
       </div>
 
+      <!-- ===== Apprendre ===== -->
+      <div id="learnCard" class="card hidden">
+        <div class="seg two" id="learnTabs"><button data-sub="coach" class="on">Coach</button><button data-sub="review">Analyse de partie</button></div>
+
+        <div id="lnCoach">
+          <div id="lnSetup">
+            <p class="desc">Joue contre l'ordinateur : après chacun de tes coups, le coach te dit s'il était bon et t'explique pourquoi.</p>
+            <div class="lbl">Adversaire</div>
+            <div class="seg four" id="lnLevels"><button data-lv="1">Facile</button><button data-lv="2" class="on">Moyen</button><button data-lv="3">Fort</button><button data-lv="4">Expert</button></div>
+            <div class="lbl">Couleur</div>
+            <div class="seg" id="lnColors">
+              <button data-c="w" class="on"><span class="chip w"></span>Blancs</button>
+              <button data-c="b"><span class="chip b"></span>Noirs</button>
+              <button data-c="r"><span class="chip r"></span>Hasard</button>
+            </div>
+            <button id="lnStart" class="primary">Commencer avec le coach</button>
+          </div>
+          <div id="lnPlay" class="hidden">
+            <div id="lnFeedback" class="feedback"></div>
+            <div class="row3"><button id="lnHint">💡 Indice</button><button id="lnTakeback">↶ Reprendre</button><button id="lnAnalyze">📊 Analyser</button></div>
+            <button id="lnNew" class="ghost-btn full">Changer de réglages</button>
+          </div>
+        </div>
+
+        <div id="lnReview" class="hidden">
+          <div id="lnPick">
+            <button id="lnCurrent" class="primary">Analyser ma dernière partie</button>
+            <div id="lnRankedWrap" class="hidden">
+              <div class="lbl list-lbl">Mes parties classées</div>
+              <ul id="lnRanked" class="hist-list"></ul>
+            </div>
+            <details class="pgn-box"><summary>Coller une partie (PGN)</summary>
+              <textarea id="lnPgn" rows="4" placeholder="1. e4 e5 2. Nf3 Nc6 3. Bb5 …"></textarea>
+              <button id="lnPgnGo">Analyser ce PGN</button>
+            </details>
+          </div>
+          <div id="lnProgress" class="hidden">
+            <div class="rk-search"><div class="spinner"></div><div><b id="lnProgText">Analyse en cours…</b><div class="bar"><i id="lnBar"></i></div></div></div>
+          </div>
+          <div id="lnResult" class="hidden">
+            <div class="acc-row">
+              <div><span class="chip w"></span><b id="lnAccW">–</b><small>précision</small><div class="cnt" id="lnCntW"></div></div>
+              <div><span class="chip b"></span><b id="lnAccB">–</b><small>précision</small><div class="cnt" id="lnCntB"></div></div>
+            </div>
+            <svg id="lnGraph" class="graph" viewBox="0 0 300 70" preserveAspectRatio="none"></svg>
+            <div class="nav-row"><button data-nav="first" title="Début">⏮</button><button data-nav="prev" title="Coup précédent">◀</button><button data-nav="next" title="Coup suivant">▶</button><button data-nav="last" title="Fin">⏭</button></div>
+            <div id="lnMoveInfo" class="feedback"></div>
+            <div class="lbl list-lbl">Moments clés</div>
+            <ul id="lnMoments" class="moments"></ul>
+            <button id="lnBack" class="ghost-btn full">Analyser une autre partie</button>
+          </div>
+        </div>
+      </div>
+
       <!-- ===== Regarder ===== -->
       <div id="watchCard" class="card hidden">
         <div id="watchBar" class="watch-bar hidden">
@@ -183,7 +238,7 @@
     <div class="modal-box"><div class="lbl">Promotion</div><div id="promoChoices" class="promo-choices"></div></div>
   </div>
   <div id="over" class="modal hidden">
-    <div class="modal-box"><h2 id="overTitle"></h2><p id="overText"></p><div id="overRating" class="rating-delta hidden"></div><button id="overNew" class="primary">Rejouer</button></div>
+    <div class="modal-box"><h2 id="overTitle"></h2><p id="overText"></p><div id="overRating" class="rating-delta hidden"></div><button id="overNew" class="primary">Rejouer</button><button id="overAnalyze" class="ghost-btn full over-analyze">📊 Analyser la partie</button></div>
   </div>
   <div id="authModal" class="modal hidden">
     <div class="modal-box auth-box">

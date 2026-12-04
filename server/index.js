@@ -8,6 +8,7 @@ import { handleOnline, onlineCount } from './online.js';
 import { handleWatch } from './watch.js';
 import { handleAuth } from './auth.js';
 import { handleRanked } from './ranked.js';
+import { handleLearn } from './learn.js';
 import { store } from './db.js';
 
 const PUBLIC = fileURLToPath(new URL('../public/', import.meta.url));
@@ -30,12 +31,13 @@ const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://x');
   try {
     if (url.pathname === '/api/health') {
-      return send(res, 200, { ok: true, claude: hasKey(), stockfish: stockfish.available(), online: onlineCount() });
+      return send(res, 200, { ok: true, claude: hasKey(), stockfish: stockfish.available(), online: onlineCount(), base: store.kind });
     }
     if (await handleOnline(req, res, url, readBody, send)) return;
     if (await handleWatch(req, res, url, readBody, send)) return;
     if (await handleAuth(req, res, url, readBody, send)) return;
     if (await handleRanked(req, res, url, readBody, send)) return;
+    if (await handleLearn(req, res, url, readBody, send)) return;
     if (url.pathname === '/api/levels') {
       return send(res, 200, Object.entries(LEVELS).map(([id, l]) => ({ id: +id, name: l.name, desc: l.desc })));
     }

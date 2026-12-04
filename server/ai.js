@@ -22,7 +22,7 @@ export const LEVELS = {
 
 export const hasKey = () => !!process.env.ANTHROPIC_API_KEY;
 
-async function callClaude({ model, system, messages, maxTokens = 400 }) {
+export async function callClaude({ model, system, messages, maxTokens = 400 }) {
   if (!hasKey()) throw new Error('ANTHROPIC_API_KEY manquante');
   const r = await fetch('https://api.anthropic.com/v1/messages', {
     method: 'POST',
@@ -35,7 +35,7 @@ async function callClaude({ model, system, messages, maxTokens = 400 }) {
   return d.content.filter((b) => b.type === 'text').map((b) => b.text).join('');
 }
 
-function parseJson(text) {
+export function parseJson(text) {
   const matches = text.match(/\{[\s\S]*?\}/g) || [];
   for (let i = matches.length - 1; i >= 0; i--) {
     try { return JSON.parse(matches[i]); } catch {}

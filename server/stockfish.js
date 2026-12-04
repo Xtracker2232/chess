@@ -4,7 +4,7 @@ import { existsSync } from 'node:fs';
 
 const CANDIDATES = [process.env.STOCKFISH_PATH, '/usr/games/stockfish', '/usr/bin/stockfish', '/usr/local/bin/stockfish'].filter(Boolean);
 
-class Stockfish {
+export class Stockfish {
   constructor() {
     this.path = CANDIDATES.find((p) => existsSync(p)) || null;
     this.proc = null;

@@ -147,7 +147,7 @@ class PgStore {
   async recentGames(userId, limit = 10) {
     const r = await this.pool.query(
       `SELECT g.id, g.time_control, g.result, g.reason, g.white_id, g.black_id, g.white_before, g.white_after, g.black_before, g.black_after, g.ended_at,
-              w.username AS white_name, b.username AS black_name, array_length(string_to_array(g.moves, ' '), 1) AS plies
+              w.username AS white_name, b.username AS black_name, array_length(string_to_array(g.moves, ' '), 1) AS plies, g.moves
        FROM ranked_games g LEFT JOIN users w ON w.id = g.white_id LEFT JOIN users b ON b.id = g.black_id
        WHERE g.white_id = $1 OR g.black_id = $1 ORDER BY g.ended_at DESC LIMIT $2`, [userId, limit]);
     return r.rows.map((x) => ({ ...x, ended_at: x.ended_at.toISOString(), plies: x.plies || 0 }));
@@ -175,11 +175,25 @@ class MemoryStore {
     const n = computeRatings(w, b, g.result);
     const out = { w: { before: w.rating, after: n.w }, b: { before: b.rating, after: n.b } };
     for (const [u, after, s] of [[w, n.w, n.sw], [b, n.b, 1 - n.sw]]) { u.rating = after; u.peak = Math.max(u.peak, after); u.games++; u[statCol(s)]++; }
-    this.rankedGames.unshift({ id: g.id, time_control: g.tc, result: g.result, reason: g.reason, white_id: w.id, black_id: b.id, white_before: out.w.before, white_after: out.w.after, black_before: out.b.before, black_after: out.b.after, ended_at: new Date().toISOString(), white_name: w.username, black_name: b.username, plies: g.moves.length });
+    this.rankedGames.unshift({ id: g.id, time_control: g.tc, result: g.result, reason: g.reason, white_id: w.id, black_id: b.id, white_before: out.w.before, white_after: out.w.after, black_before: out.b.before, black_after: out.b.after, ended_at: new Date().toISOString(), white_name: w.username, black_name: b.username, plies: g.moves.length, moves: g.moves.join(' ') });
     return out;
   }
   async leaderboard(limit = 20) { return this.users.filter((u) => u.games > 0).sort((a, b) => b.rating - a.rating || b.games - a.games).slice(0, limit).map(pub); }
   async recentGames(userId, limit = 10) { return this.rankedGames.filter((g) => g.white_id === userId || g.black_id === userId).slice(0, limit); }
 }
 
-export const store = process.env.DATABASE_URL ? new PgStore(process.env.DATABASE_URL) : new MemoryStore();
+// Adresse de la base : DATABASE_URL, sinon les autres noms que Railway peut fournir
+function databaseUrl() {
+  const e = process.env;
+  const url = [e.DATABASE_URL, e.DATABASE_PRIVATE_URL, e.POSTGRES_URL, e.DATABASE_PUBLIC_URL].map((v) => (v || '').trim()).find((v) => /^postgres(ql)?:\/\//.test(v));
+  if (url) return url;
+  if (e.PGHOST && e.PGUSER) return `postgresql://${encodeURIComponent(e.PGUSER)}:${encodeURIComponent(e.PGPASSWORD || '')}@${e.PGHOST}:${e.PGPORT || 5432}/${e.PGDATABASE || 'railway'}`;
+  if ((e.DATABASE_URL || '').trim()) console.error(`⚠️  DATABASE_URL ne ressemble pas à une adresse PostgreSQL (elle commence par « ${e.DATABASE_URL.trim().slice(0, 12)}… »)`);
+  return null;
+}
+const DB_URL = databaseUrl();
+export const store = DB_URL ? new PgStore(DB_URL) : new MemoryStore();
+if (!DB_URL && process.env.NODE_ENV === 'production') {
+  console.error('⚠️  AUCUNE BASE DE DONNÉES : la variable DATABASE_URL est absente ou vide sur ce service.');
+  console.error('⚠️  Les comptes et le classement sont gardés en mémoire et seront EFFACÉS au prochain redémarrage.');
+}
