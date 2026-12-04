@@ -13,7 +13,7 @@ Site de jeux de plateau en ligne (échecs pour l'instant), en **français**, dé
 ## Lancer et tester
 ```bash
 npm start                 # http://localhost:3000 (sans DATABASE_URL : comptes en mémoire)
-npm test                  # tests des règles des échecs (perft)
+npm test                  # tests des règles (perft des échecs) + registre des jeux + Elo par jeu
 DATABASE_URL=postgres://… npm start   # avec PostgreSQL
 ```
 - Sans `ANTHROPIC_API_KEY`, l'IA utilise des textes / un moteur de secours : le site marche quand même.
@@ -36,11 +36,11 @@ Un seul serveur HTTP Node (`index.js`), sans framework. Chaque module expose `ha
 | `ai.js` | Niveaux 1-5 contre l'IA (1-3 : l'API de l'IA choisit parmi les coups légaux ; 4 : Stockfish propose, l'IA choisit ; 5 : Stockfish pleine puissance). Exporte `callClaude`, `hasKey`, `LEVELS`. |
 | `stockfish.js` | Pilote UCI (classe `Stockfish`, file d'attente, `analyse({ moves, movetime, depth, multipv, skill })`). |
 | `engine.js` | Moteur alpha-bêta interne de secours (`searchBest`). |
-| `online.js` | Mode « En ligne » : pseudo temporaire (jeton), liste des joueurs, défis, parties, le tout en mémoire. Flux temps réel en **SSE** (`/api/online/stream`) + POST. |
+| `online.js` | Mode « En ligne » : pseudo temporaire (jeton), jeu choisi par joueur (`/api/online/game`), défis **au même jeu** seulement, parties, le tout en mémoire. Flux temps réel en **SSE** (`/api/online/stream`) + POST. |
 | `auth.js` | Comptes : inscription / connexion / déconnexion, mots de passe en scrypt, session en cookie HttpOnly `sid` (hachée en base). `currentUser(req)`, `requireUser(req)`. |
-| `db.js` | `store` : PostgreSQL si `DATABASE_URL`, sinon mémoire. Crée les tables au démarrage (`CREATE TABLE IF NOT EXISTS`). Tables : `users` (Elo des échecs), `sessions`, `ranked_games`. Calcul Elo (`eloUpdate`). |
-| `ranked.js` | Mode « Classé » : file d'attente par cadence (`TIME_CONTROLS`), appariement par Elo, **pendule gérée par le serveur**, nulle / abandon / temps, partie annulée si pas de premier coup en 30 s, enregistrement en base. SSE `/api/ranked/stream`. |
-| `watch.js` | Mode « Regarder » : registre de toutes les parties en cours (`o-…` en ligne, `r-…` classées, `a-…` contre l'IA), flux SSE pour les spectateurs, **chat de partie** (`postChat`, étiquettes `[BLANC]` `[NOIR]` `[SPECTATEUR]`). Les modes y publient via `watchOnline`, `watchRanked`, `/api/watch/report`. |
+| `db.js` | `store` : PostgreSQL si `DATABASE_URL`, sinon mémoire. Crée les tables au démarrage (`CREATE TABLE IF NOT EXISTS`). Tables : `users` (Elo des échecs), `sessions`, `ranked_games` (colonne `game`), `ratings` (Elo des autres jeux, une ligne par joueur et par jeu). `leaderboard(n, jeu)`, `recentGames(id, n, jeu)`, `ratings(id)`. Calcul Elo (`eloUpdate`). |
+| `ranked.js` | Mode « Classé » : file d'attente par **jeu + cadence** (cadences dans le registre), Elo du jeu de la partie, appariement par Elo, **pendule gérée par le serveur**, nulle / abandon / temps, partie annulée si pas de premier coup en 30 s, enregistrement en base. SSE `/api/ranked/stream`. |
+| `watch.js` | Mode « Regarder » : registre de toutes les parties en cours, chacune avec son `game` (`o-…` en ligne, `r-…` classées, `a-…` contre l'IA), flux SSE pour les spectateurs, **chat de partie** (`postChat`, étiquettes `[BLANC]` `[NOIR]` `[SPECTATEUR]`). Les modes y publient via `watchOnline`, `watchRanked`, `/api/watch/report`. |
 | `learn.js` | Mode « Apprendre » : coach (juge chaque coup, explique), indice, analyse de partie (évaluations par tranches + explications). Utilise sa propre instance Stockfish. |
 
 ### Navigateur (`public/`)
@@ -48,8 +48,10 @@ Un seul serveur HTTP Node (`index.js`), sans framework. Chaque module expose `ha
 |---|---|
 | `index.html` | Une seule page. Sidebar (`#tabs`, boutons `data-mode`), échiquier `#board`, colonne droite avec une **carte par mode** (`#aiCard`, `#onlineCard`, `#rankedCard`, `#learnCard`, `#watchCard`), chat `#chatCard`, coups `#moves`, fenêtres modales. |
 | `chess.js` | Règles des échecs, **partagées** navigateur + serveur (classe `Chess`, SAN/UCI, fin de partie, `perft`). |
+| `games/index.js` | **Registre des jeux** (partagé) : `GAMES` (nom, couleurs, étiquettes du chat, cadences du classé, `ready`), `isGame(id)`, `createGame(id)`. Interface commune : `turn()`, `moves()`, `move(coup)` → texte ou `null`, `undo()`, `history` (textes), `result()`, `key()`, `canWin(c)` facultatif. Un jeu avec `ready: false` est refusé partout et affiché « bientôt ». |
+| `games/chess.js` | Adaptateur des échecs vers l'interface commune (coups en UCI), sans toucher à `chess.js`. |
 | `pieces.js` | Pièces d'échecs dessinées en SVG. |
-| `app.js` | Toute la logique de l'interface (gros fichier). États globaux : `S` (partie affichée, mode), `O` (en ligne), `R` (compte + classé), `W` (regarder), `L` (apprendre), `C` (chat). `setMode(m)` change de mode (classes `online-mode`, `ranked-mode`, `learn-mode`, `watch-mode` sur `<body>`). `render()` dessine l'échiquier et les joueurs. |
+| `app.js` | Toute la logique de l'interface (gros fichier). Jeu choisi : `G.current` (menu, `localStorage` `arena-game`, `setGame` / `selectGame`) ; `S.kind` = jeu de la partie affichée ; `BOARDS[jeu]` = dessin du plateau, liste des coups, matériel. États globaux : `S` (partie affichée, mode), `O` (en ligne), `R` (compte + classé), `W` (regarder), `L` (apprendre), `C` (chat). `setMode(m)` change de mode (classes `online-mode`, `ranked-mode`, `learn-mode`, `watch-mode` sur `<body>`). `render()` dessine l'échiquier et les joueurs. |
 | `style.css` | Styles de base (variables CSS dans `:root`). |
 | `sidebar.css` / `sidebar.js` | Barre latérale : fixe sur ordinateur (réductible), cachée sur mobile (bouton ☰). |
 | `noel.css` / `noel.js` | Thème de Noël **temporaire**, activé par `class="noel"` sur `<body>`. Ne mets pas de logique de jeu dedans. |

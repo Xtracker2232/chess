@@ -1,7 +1,7 @@
 // Mode en ligne : joueurs et parties gardés en mémoire uniquement (aucune base de données).
 // Tout est effacé au redémarrage du serveur. Communication : Server-Sent Events + POST.
 import { randomBytes } from 'node:crypto';
-import { Chess } from '../public/chess.js';
+import { GAMES, createGame, isGame, gameId } from '../public/games/index.js';
 import { watchOnline, viewersOf, setViewersListener, onChat, postChat, chatHistory, chatOpen, setOnlineNameResolver } from './watch.js';
 
 const players = new Map(); // id -> joueur
@@ -18,7 +18,7 @@ function emit(p, event, data) {
   try { p.res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`); } catch {}
 }
 
-const publicList = () => [...players.values()].map((p) => ({ id: p.id, name: p.name, status: p.gameId ? 'playing' : 'idle', away: !p.res }));
+const publicList = () => [...players.values()].map((p) => ({ id: p.id, name: p.name, game: p.game, status: p.gameId ? 'playing' : 'idle', away: !p.res }));
 let listTimer = null;
 function broadcastPlayers() { // regroupe les mises à jour rapprochées
   if (listTimer) return;
@@ -28,7 +28,7 @@ function broadcastPlayers() { // regroupe les mises à jour rapprochées
 function gameView(g, p) {
   const color = g.white === p.id ? 'w' : 'b';
   const opp = players.get(color === 'w' ? g.black : g.white);
-  return { gameId: g.id, color, opp: { id: opp?.id, name: opp?.name || '?' }, moves: g.chess.history.map((m) => m.uci), viewers: viewersOf(g.id), chat: chatHistory('o-' + g.id) };
+  return { gameId: g.id, game: g.game, color, opp: { id: opp?.id, name: opp?.name || '?' }, moves: g.pos.history, viewers: viewersOf(g.id), chat: chatHistory('o-' + g.id) };
 }
 
 function endGame(g, winner, reason) {
@@ -37,7 +37,7 @@ function endGame(g, winner, reason) {
   watchOnline.end(g, winner, reason);
   ended.set(g.id, { white: g.white, black: g.black });
   setTimeout(() => ended.delete(g.id), 120_000).unref();
-  for (const id of [g.white, g.black]) { const p = players.get(id); if (p) p.lastGame = { id: g.id, color: id === g.white ? 'w' : 'b' }; }
+  for (const id of [g.white, g.black]) { const p = players.get(id); if (p) p.lastGame = { id: g.id, game: g.game, color: id === g.white ? 'w' : 'b' }; }
   for (const id of [g.white, g.black]) {
     const p = players.get(id);
     if (p) { p.gameId = null; emit(p, 'end', { gameId: g.id, winner, reason }); }
@@ -55,6 +55,13 @@ function removePlayer(p, reason = 'déconnexion') {
   byToken.delete(p.token);
   for (const o of players.values()) if (o.incoming.delete(p.id)) emit(o, 'challenge-cancel', { from: p.id });
   broadcastPlayers();
+}
+
+// Annule tous les défis reçus et envoyés par `p` (il change de jeu ou commence une partie)
+function clearChallenges(p) {
+  for (const id of p.incoming) emit(players.get(id), 'declined', { by: p.id, name: p.name });
+  p.incoming.clear();
+  for (const o of players.values()) if (o.incoming.delete(p.id)) emit(o, 'challenge-cancel', { from: p.id });
 }
 
 const fail = (status, error) => Object.assign(new Error(error), { status });
@@ -103,7 +110,7 @@ export async function handleOnline(req, res, url, readBody, send) {
     if (!NAME_RE.test(name)) throw fail(400, 'Pseudo : 2 à 16 caractères (lettres, chiffres, _ - .)');
     if ([...players.values()].some((p) => p.name.toLowerCase() === name.toLowerCase())) throw fail(409, 'Pseudo déjà pris');
     if (players.size >= 500) throw fail(503, 'Trop de joueurs connectés');
-    const p = { id: rid(6), token: rid(18), name, res: null, gameId: null, incoming: new Set() };
+    const p = { id: rid(6), token: rid(18), name, game: gameId(body.game), res: null, gameId: null, incoming: new Set() };
     players.set(p.id, p);
     byToken.set(p.token, p);
     p.leaveTimer = setTimeout(() => { if (!p.res) removePlayer(p); }, GRACE_MS);
@@ -116,9 +123,18 @@ export async function handleOnline(req, res, url, readBody, send) {
 
   if (action === 'chat') {
     const cur = p.gameId && games.get(p.gameId);
-    const ref = cur ? { id: cur.id, color: cur.white === p.id ? 'w' : 'b' } : p.lastGame;
+    const ref = cur ? { id: cur.id, game: cur.game, color: cur.white === p.id ? 'w' : 'b' } : p.lastGame;
     if (!ref || !chatOpen('o-' + ref.id)) throw fail(409, 'Aucune partie en cours');
-    postChat('o-' + ref.id, ref.color === 'w' ? 'BLANC' : 'NOIR', p.name, body.text, 'o' + p.id);
+    postChat('o-' + ref.id, GAMES[ref.game].tags[ref.color], p.name, body.text, 'o' + p.id);
+    send(res, 200, { ok: true });
+    return true;
+  }
+
+  if (action === 'game') { // le joueur choisit un autre jeu dans le menu
+    const game = String(body.game || '');
+    if (!isGame(game)) throw fail(400, 'Jeu inconnu');
+    if (p.gameId) throw fail(409, 'Termine ta partie avant de changer de jeu');
+    if (p.game !== game) { p.game = game; clearChallenges(p); broadcastPlayers(); }
     send(res, 200, { ok: true });
     return true;
   }
@@ -130,6 +146,7 @@ export async function handleOnline(req, res, url, readBody, send) {
     if (!to || to === p) throw fail(404, 'Joueur introuvable');
     if (p.gameId) throw fail(409, 'Tu es déjà en partie');
     if (to.gameId) throw fail(409, `${to.name} est déjà en partie`);
+    if (to.game !== p.game) throw fail(409, `${to.name} joue à un autre jeu (${GAMES[to.game].name})`);
     if (!to.incoming.has(p.id)) { to.incoming.add(p.id); emit(to, 'challenge', { from: p.id, name: p.name }); }
     send(res, 200, { ok: true });
     return true;
@@ -148,15 +165,14 @@ export async function handleOnline(req, res, url, readBody, send) {
     if (!from || !had) throw fail(404, 'Défi expiré');
     if (!body.accept) { emit(from, 'declined', { by: p.id, name: p.name }); send(res, 200, { ok: true }); return true; }
     if (p.gameId || from.gameId) throw fail(409, 'Un des joueurs est déjà en partie');
+    if (p.game !== from.game) throw fail(409, 'Vous ne jouez plus au même jeu');
     const whiteFirst = Math.random() < 0.5;
-    const g = { id: rid(6), white: whiteFirst ? from.id : p.id, black: whiteFirst ? p.id : from.id, chess: new Chess(), over: false };
+    const g = { id: rid(6), game: p.game, white: whiteFirst ? from.id : p.id, black: whiteFirst ? p.id : from.id, pos: createGame(p.game), over: false };
     games.set(g.id, g);
     watchOnline.start(g, players.get(g.white).name, players.get(g.black).name);
     for (const x of [p, from]) {
       x.gameId = g.id;
-      for (const id of x.incoming) emit(players.get(id), 'declined', { by: x.id, name: x.name });
-      x.incoming.clear();
-      for (const o of players.values()) if (o.incoming.delete(x.id)) emit(o, 'challenge-cancel', { from: x.id });
+      clearChallenges(x);
       emit(x, 'start', gameView(g, x));
     }
     broadcastPlayers();
@@ -170,13 +186,13 @@ export async function handleOnline(req, res, url, readBody, send) {
   const opp = players.get(color === 'w' ? g.black : g.white);
 
   if (action === 'move') {
-    if (g.chess.turn() !== color) throw fail(409, "Ce n'est pas ton tour");
-    if (!g.chess.move(String(body.uci || ''))) throw fail(400, 'Coup illégal');
+    if (g.pos.turn() !== color) throw fail(409, "Ce n'est pas ton tour");
+    if (!g.pos.move(String(body.move ?? body.uci ?? ''))) throw fail(400, 'Coup illégal');
     watchOnline.move(g);
-    const moves = g.chess.history.map((m) => m.uci);
+    const moves = g.pos.history;
     emit(p, 'move', { gameId: g.id, moves });
     emit(opp, 'move', { gameId: g.id, moves });
-    const r = g.chess.result();
+    const r = g.pos.result();
     if (r.over) endGame(g, r.winner, r.reason);
     send(res, 200, { ok: true });
     return true;

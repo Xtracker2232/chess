@@ -39,10 +39,27 @@ CREATE TABLE IF NOT EXISTS ranked_games (
 );
 CREATE INDEX IF NOT EXISTS ranked_white_idx ON ranked_games (white_id, ended_at DESC);
 CREATE INDEX IF NOT EXISTS ranked_black_idx ON ranked_games (black_id, ended_at DESC);
+-- Plusieurs jeux : chaque partie classée porte son jeu ; l'Elo des échecs reste dans users,
+-- celui des autres jeux est dans ratings (une ligne par joueur et par jeu).
+ALTER TABLE ranked_games ADD COLUMN IF NOT EXISTS game TEXT NOT NULL DEFAULT 'chess';
+CREATE TABLE IF NOT EXISTS ratings (
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  game TEXT NOT NULL,
+  rating INTEGER NOT NULL DEFAULT 1200,
+  peak INTEGER NOT NULL DEFAULT 1200,
+  games INTEGER NOT NULL DEFAULT 0,
+  wins INTEGER NOT NULL DEFAULT 0,
+  draws INTEGER NOT NULL DEFAULT 0,
+  losses INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (user_id, game)
+);
+CREATE INDEX IF NOT EXISTS ratings_game_idx ON ratings (game, rating DESC);
 `;
 
 const PUBLIC_COLS = 'id, username, rating, peak, games, wins, draws, losses';
 const pub = (u) => u && { id: u.id, username: u.username, rating: u.rating, peak: u.peak, games: u.games, wins: u.wins, draws: u.draws, losses: u.losses };
+const stats = (x) => ({ rating: x.rating, peak: x.peak, games: x.games, wins: x.wins, draws: x.draws, losses: x.losses });
+const isChess = (game) => !game || game === 'chess';
 
 export class ConflictError extends Error {}
 
@@ -113,23 +130,30 @@ class PgStore {
 
   async deleteSession(tokenHash) { await this.pool.query('DELETE FROM sessions WHERE token_hash = $1', [tokenHash]); }
 
-  // Enregistre une partie et met à jour les deux classements dans une seule transaction.
+  // Enregistre une partie et met à jour les deux classements (du jeu de la partie) dans une seule transaction.
   async recordGame(g) {
+    const game = g.game || 'chess';
     const c = await this.pool.connect();
     try {
       await c.query('BEGIN');
-      const r = await c.query('SELECT id, rating, games FROM users WHERE id = ANY($1::int[]) ORDER BY id FOR UPDATE', [[g.whiteId, g.blackId]]);
+      let r;
+      if (isChess(game)) r = await c.query('SELECT id, rating, games FROM users WHERE id = ANY($1::int[]) ORDER BY id FOR UPDATE', [[g.whiteId, g.blackId]]);
+      else {
+        await c.query('INSERT INTO ratings (user_id, game) VALUES ($1, $3), ($2, $3) ON CONFLICT DO NOTHING', [g.whiteId, g.blackId, game]);
+        r = await c.query('SELECT user_id AS id, rating, games FROM ratings WHERE game = $2 AND user_id = ANY($1::int[]) ORDER BY user_id FOR UPDATE', [[g.whiteId, g.blackId], game]);
+      }
       const w = r.rows.find((x) => x.id === g.whiteId), b = r.rows.find((x) => x.id === g.blackId);
       if (!w || !b) throw new Error('Joueur introuvable');
       const n = computeRatings(w, b, g.result);
       for (const [u, after, s] of [[w, n.w, n.sw], [b, n.b, 1 - n.sw]]) {
         const col = statCol(s);
-        await c.query(`UPDATE users SET rating = $2, peak = GREATEST(peak, $2), games = games + 1, ${col} = ${col} + 1 WHERE id = $1`, [u.id, after]);
+        if (isChess(game)) await c.query(`UPDATE users SET rating = $2, peak = GREATEST(peak, $2), games = games + 1, ${col} = ${col} + 1 WHERE id = $1`, [u.id, after]);
+        else await c.query(`UPDATE ratings SET rating = $2, peak = GREATEST(peak, $2), games = games + 1, ${col} = ${col} + 1 WHERE user_id = $1 AND game = $3`, [u.id, after, game]);
       }
       await c.query(
-        `INSERT INTO ranked_games (id, white_id, black_id, time_control, moves, result, reason, white_before, white_after, black_before, black_after, started_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
-        [g.id, g.whiteId, g.blackId, g.tc, g.moves.join(' '), g.result, g.reason, w.rating, n.w, b.rating, n.b, g.startedAt],
+        `INSERT INTO ranked_games (id, game, white_id, black_id, time_control, moves, result, reason, white_before, white_after, black_before, black_after, started_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
+        [g.id, game, g.whiteId, g.blackId, g.tc, g.moves.join(' '), g.result, g.reason, w.rating, n.w, b.rating, n.b, g.startedAt],
       );
       await c.query('COMMIT');
       return { w: { before: w.rating, after: n.w }, b: { before: b.rating, after: n.b } };
@@ -139,17 +163,27 @@ class PgStore {
     } finally { c.release(); }
   }
 
-  async leaderboard(limit = 20) {
-    const r = await this.pool.query(`SELECT ${PUBLIC_COLS} FROM users WHERE games > 0 ORDER BY rating DESC, games DESC LIMIT $1`, [limit]);
+  async leaderboard(limit = 20, game = 'chess') {
+    const r = isChess(game)
+      ? await this.pool.query(`SELECT ${PUBLIC_COLS} FROM users WHERE games > 0 ORDER BY rating DESC, games DESC LIMIT $1`, [limit])
+      : await this.pool.query(`SELECT u.id, u.username, r.rating, r.peak, r.games, r.wins, r.draws, r.losses FROM ratings r JOIN users u ON u.id = r.user_id
+         WHERE r.game = $2 AND r.games > 0 ORDER BY r.rating DESC, r.games DESC LIMIT $1`, [limit, game]);
     return r.rows.map(pub);
   }
 
-  async recentGames(userId, limit = 10) {
+  // Elo et bilan du joueur pour chaque jeu : { chess: {...}, connect4: {...} } (absent = jamais joué)
+  async ratings(userId) {
+    const u = await this.pool.query(`SELECT ${PUBLIC_COLS} FROM users WHERE id = $1`, [userId]);
+    const r = await this.pool.query('SELECT game, rating, peak, games, wins, draws, losses FROM ratings WHERE user_id = $1', [userId]);
+    return { ...(u.rows[0] ? { chess: stats(u.rows[0]) } : {}), ...Object.fromEntries(r.rows.map((x) => [x.game, stats(x)])) };
+  }
+
+  async recentGames(userId, limit = 10, game = 'chess') {
     const r = await this.pool.query(
       `SELECT g.id, g.time_control, g.result, g.reason, g.white_id, g.black_id, g.white_before, g.white_after, g.black_before, g.black_after, g.ended_at,
               w.username AS white_name, b.username AS black_name, array_length(string_to_array(g.moves, ' '), 1) AS plies, g.moves
        FROM ranked_games g LEFT JOIN users w ON w.id = g.white_id LEFT JOIN users b ON b.id = g.black_id
-       WHERE g.white_id = $1 OR g.black_id = $1 ORDER BY g.ended_at DESC LIMIT $2`, [userId, limit]);
+       WHERE (g.white_id = $1 OR g.black_id = $1) AND g.game = $3 ORDER BY g.ended_at DESC LIMIT $2`, [userId, limit, game]);
     return r.rows.map((x) => ({ ...x, ended_at: x.ended_at.toISOString(), plies: x.plies || 0 }));
   }
 }
@@ -157,7 +191,7 @@ class PgStore {
 // ---------- Mémoire (secours en local) ----------
 class MemoryStore {
   kind = 'mémoire';
-  users = []; sessions = new Map(); rankedGames = [];
+  users = []; sessions = new Map(); rankedGames = []; gameRatings = new Map(); // `${userId}:${jeu}` -> Elo d'un autre jeu
   async init() {}
   async createUser(username, passHash) {
     if (this.users.some((u) => u.username_lower === username.toLowerCase())) throw new ConflictError('Ce nom est déjà pris');
@@ -170,16 +204,31 @@ class MemoryStore {
   async createSession(h, userId, expiresAt) { this.sessions.set(h, { userId, expiresAt }); }
   async sessionUser(h) { const s = this.sessions.get(h); return s && s.expiresAt > new Date() ? pub(this.users.find((u) => u.id === s.userId)) : null; }
   async deleteSession(h) { this.sessions.delete(h); }
+  rowFor(userId, game) { // ligne d'Elo du joueur pour ce jeu (créée au besoin)
+    if (isChess(game)) return this.users.find((u) => u.id === userId);
+    const k = `${userId}:${game}`;
+    if (!this.gameRatings.has(k)) this.gameRatings.set(k, { id: userId, game, rating: 1200, peak: 1200, games: 0, wins: 0, draws: 0, losses: 0 });
+    return this.gameRatings.get(k);
+  }
   async recordGame(g) {
-    const w = this.users.find((u) => u.id === g.whiteId), b = this.users.find((u) => u.id === g.blackId);
+    const game = g.game || 'chess';
+    const wu = this.users.find((u) => u.id === g.whiteId), bu = this.users.find((u) => u.id === g.blackId);
+    const w = this.rowFor(g.whiteId, game), b = this.rowFor(g.blackId, game);
     const n = computeRatings(w, b, g.result);
     const out = { w: { before: w.rating, after: n.w }, b: { before: b.rating, after: n.b } };
     for (const [u, after, s] of [[w, n.w, n.sw], [b, n.b, 1 - n.sw]]) { u.rating = after; u.peak = Math.max(u.peak, after); u.games++; u[statCol(s)]++; }
-    this.rankedGames.unshift({ id: g.id, time_control: g.tc, result: g.result, reason: g.reason, white_id: w.id, black_id: b.id, white_before: out.w.before, white_after: out.w.after, black_before: out.b.before, black_after: out.b.after, ended_at: new Date().toISOString(), white_name: w.username, black_name: b.username, plies: g.moves.length, moves: g.moves.join(' ') });
+    this.rankedGames.unshift({ id: g.id, game, time_control: g.tc, result: g.result, reason: g.reason, white_id: w.id, black_id: b.id, white_before: out.w.before, white_after: out.w.after, black_before: out.b.before, black_after: out.b.after, ended_at: new Date().toISOString(), white_name: wu.username, black_name: bu.username, plies: g.moves.length, moves: g.moves.join(' ') });
     return out;
   }
-  async leaderboard(limit = 20) { return this.users.filter((u) => u.games > 0).sort((a, b) => b.rating - a.rating || b.games - a.games).slice(0, limit).map(pub); }
-  async recentGames(userId, limit = 10) { return this.rankedGames.filter((g) => g.white_id === userId || g.black_id === userId).slice(0, limit); }
+  async leaderboard(limit = 20, game = 'chess') {
+    const rows = isChess(game) ? this.users : [...this.gameRatings.values()].filter((r) => r.game === game).map((r) => ({ ...r, username: this.users.find((u) => u.id === r.id).username }));
+    return rows.filter((u) => u.games > 0).sort((a, b) => b.rating - a.rating || b.games - a.games).slice(0, limit).map(pub);
+  }
+  async ratings(userId) {
+    const u = this.users.find((x) => x.id === userId);
+    return { ...(u ? { chess: stats(u) } : {}), ...Object.fromEntries([...this.gameRatings.values()].filter((r) => r.id === userId).map((r) => [r.game, stats(r)])) };
+  }
+  async recentGames(userId, limit = 10, game = 'chess') { return this.rankedGames.filter((g) => (g.white_id === userId || g.black_id === userId) && g.game === game).slice(0, limit); }
 }
 
 // Adresse de la base : DATABASE_URL, sinon les autres noms que Railway peut fournir

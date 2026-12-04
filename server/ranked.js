@@ -1,27 +1,19 @@
-// Mode classé : file d'attente par cadence, pendule gérée par le serveur, Elo enregistré en base.
+// Mode classé : file d'attente par jeu + cadence, pendule gérée par le serveur, Elo enregistré en base.
 import { randomBytes } from 'node:crypto';
-import { Chess } from '../public/chess.js';
+import { GAMES, createGame, isGame, DEFAULT_GAME } from '../public/games/index.js';
 import { store } from './db.js';
 import { requireUser, currentUser } from './auth.js';
 import { watchRanked, onChat, postChat, chatHistory, chatOpen } from './watch.js';
 
-export const TIME_CONTROLS = {
-  '1+0': { base: 60_000, inc: 0, name: 'Bullet' },
-  '2+1': { base: 120_000, inc: 1000, name: 'Bullet' },
-  '3+0': { base: 180_000, inc: 0, name: 'Blitz' },
-  '3+2': { base: 180_000, inc: 2000, name: 'Blitz' },
-  '5+0': { base: 300_000, inc: 0, name: 'Blitz' },
-  '10+0': { base: 600_000, inc: 0, name: 'Rapide' },
-  '10+5': { base: 600_000, inc: 5000, name: 'Rapide' },
-  '15+10': { base: 900_000, inc: 10_000, name: 'Rapide' },
-};
+// Cadences de chaque jeu (définies dans le registre des jeux)
+const tcsOf = (game) => GAMES[game].timeControls;
 const FIRST_MOVE_MS = 30_000; // délai pour jouer son premier coup, sinon la partie est annulée
 
 const conns = new Map(); // userId -> Set<res>
-const queue = new Map(); // userId -> { user, tc, since }
+const queue = new Map(); // userId -> { user, game, tc, rating, since }
 const games = new Map(); // gameId -> partie
 const userGame = new Map(); // userId -> gameId
-const lastGame = new Map(); // userId -> { id, color } dernière partie (discussion d'après-partie)
+const lastGame = new Map(); // userId -> { id, game, color } dernière partie (discussion d'après-partie)
 const ended = new Map(); // gameId -> joueurs d'une partie finie
 
 const rid = () => randomBytes(8).toString('base64url');
@@ -37,10 +29,10 @@ function emit(userId, event, data) {
 const online = (userId) => (conns.get(userId)?.size || 0) > 0;
 
 // ---------- pendule ----------
-const clockRunning = (g) => g.chess.history.length >= 2;
+const clockRunning = (g) => g.pos.history.length >= 2;
 function clockView(g) {
   const now = Date.now();
-  const turn = g.chess.turn();
+  const turn = g.pos.turn();
   const left = { ...g.clock };
   if (clockRunning(g) && !g.over) left[turn] = Math.max(0, left[turn] - (now - g.turnStart));
   return { w: left.w, b: left.b, turn, running: clockRunning(g) && !g.over, firstMoveMs: clockRunning(g) ? null : Math.max(0, FIRST_MOVE_MS - (now - g.turnStart)) };
@@ -49,30 +41,18 @@ function clockView(g) {
 function view(g, userId) {
   const color = g.players.w.id === userId ? 'w' : 'b';
   return {
-    gameId: g.id, tc: g.tc, color,
+    gameId: g.id, game: g.game, tc: g.tc, color,
     me: g.players[color], opp: { ...g.players[other(color)], online: online(g.players[other(color)].id) },
-    moves: g.chess.history.map((m) => m.uci), clock: clockView(g), drawOffer: g.drawOffer, chat: chatHistory('r-' + g.id),
+    moves: g.pos.history, clock: clockView(g), drawOffer: g.drawOffer, chat: chatHistory('r-' + g.id),
   };
-}
-
-// Le camp `c` a-t-il assez de matériel pour mater ?
-function canMate(board, c) {
-  let minors = 0;
-  for (const p of board) {
-    if (!p || (p === p.toUpperCase() ? 'w' : 'b') !== c) continue;
-    const t = p.toLowerCase();
-    if (t === 'p' || t === 'r' || t === 'q') return true;
-    if (t === 'n' || t === 'b') minors++;
-  }
-  return minors >= 2;
 }
 
 function schedule(g) {
   clearTimeout(g.timer);
   if (g.over) return;
-  const turn = g.chess.turn();
+  const turn = g.pos.turn();
   if (!clockRunning(g)) {
-    g.timer = setTimeout(() => endGame(g, null, `${turn === 'w' ? 'les Blancs' : 'les Noirs'} n'ont pas joué leur premier coup`, true), Math.max(0, FIRST_MOVE_MS - (Date.now() - g.turnStart)));
+    g.timer = setTimeout(() => endGame(g, null, `${GAMES[g.game].side[turn]} n'ont pas joué leur premier coup`, true), Math.max(0, FIRST_MOVE_MS - (Date.now() - g.turnStart)));
   } else {
     g.timer = setTimeout(() => flag(g), Math.max(0, g.clock[turn] - (Date.now() - g.turnStart)) + 20);
   }
@@ -80,46 +60,48 @@ function schedule(g) {
 
 function flag(g) {
   if (g.over) return;
-  const turn = g.chess.turn();
+  const turn = g.pos.turn();
   const left = g.clock[turn] - (Date.now() - g.turnStart);
   if (left > 0) return schedule(g); // réveil un peu en avance
   g.clock[turn] = 0;
-  if (canMate(g.chess.state.board, other(turn))) endGame(g, turn === 'w' ? '0-1' : '1-0', 'temps écoulé');
+  if (g.pos.canWin?.(other(turn)) ?? true) endGame(g, turn === 'w' ? '0-1' : '1-0', 'temps écoulé');
   else endGame(g, '1/2-1/2', 'temps écoulé, matériel insuffisant');
 }
 
-function publicPlayer(u) { return { id: u.id, username: u.username, rating: u.rating }; }
+// e = entrée de la file : l'Elo affiché est celui du jeu de la partie
+function publicPlayer(e) { return { id: e.user.id, username: e.user.username, rating: e.rating }; }
 
-function startGame(a, b, tc) {
+function startGame(a, b) {
+  const { game, tc } = a;
   const whiteFirst = Math.random() < 0.5;
   const [w, bl] = whiteFirst ? [a, b] : [b, a];
-  const T = TIME_CONTROLS[tc];
+  const T = tcsOf(game)[tc];
   const g = {
-    id: rid(), tc, chess: new Chess(), players: { w: publicPlayer(w), b: publicPlayer(bl) },
+    id: rid(), game, tc, pos: createGame(game), players: { w: publicPlayer(w), b: publicPlayer(bl) },
     clock: { w: T.base, b: T.base }, turnStart: Date.now(), startedAt: new Date(), drawOffer: null, over: false, timer: null,
   };
   games.set(g.id, g);
-  for (const u of [w, bl]) { queue.delete(u.id); userGame.set(u.id, g.id); emit(u.id, 'start', view(g, u.id)); }
+  for (const { user: u } of [w, bl]) { queue.delete(u.id); userGame.set(u.id, g.id); emit(u.id, 'start', view(g, u.id)); }
   schedule(g);
   watchRanked.start(g, clockView(g));
-  console.log(`classé ${tc} : ${w.username} (${w.rating}) contre ${bl.username} (${bl.rating})`);
+  console.log(`classé ${game} ${tc} : ${w.user.username} (${w.rating}) contre ${bl.user.username} (${bl.rating})`);
 }
 
 async function endGame(g, result, reason, aborted = false) {
   if (g.over) return;
   g.over = true;
   clearTimeout(g.timer);
-  for (const c of ['w', 'b']) { userGame.delete(g.players[c].id); lastGame.set(g.players[c].id, { id: g.id, color: c }); }
+  for (const c of ['w', 'b']) { userGame.delete(g.players[c].id); lastGame.set(g.players[c].id, { id: g.id, game: g.game, color: c }); }
   ended.set(g.id, g.players);
   setTimeout(() => ended.delete(g.id), 120_000).unref();
   games.delete(g.id);
   let ratings = null;
   if (!aborted) {
     try {
-      ratings = await store.recordGame({ id: g.id, whiteId: g.players.w.id, blackId: g.players.b.id, tc: g.tc, moves: g.chess.history.map((m) => m.uci), result, reason, startedAt: g.startedAt });
+      ratings = await store.recordGame({ id: g.id, game: g.game, whiteId: g.players.w.id, blackId: g.players.b.id, tc: g.tc, moves: g.pos.history, result, reason, startedAt: g.startedAt });
     } catch (e) { console.error('Enregistrement de la partie classée impossible :', e.message); }
   }
-  const data = { gameId: g.id, result, reason, aborted, ratings, clock: clockView(g), moves: g.chess.history.map((m) => m.uci) };
+  const data = { gameId: g.id, game: g.game, result, reason, aborted, ratings, clock: clockView(g), moves: g.pos.history };
   for (const c of ['w', 'b']) emit(g.players[c].id, 'end', data);
   watchRanked.end(g, result, aborted ? `partie annulée (${reason})` : reason, clockView(g));
 }
@@ -134,11 +116,11 @@ function tryMatch() {
     if (used.has(a.user.id)) continue;
     let best = null;
     for (const b of entries) {
-      if (b === a || used.has(b.user.id) || b.tc !== a.tc) continue;
-      const d = Math.abs(a.user.rating - b.user.rating);
+      if (b === a || used.has(b.user.id) || b.game !== a.game || b.tc !== a.tc) continue;
+      const d = Math.abs(a.rating - b.rating);
       if (d <= window(a) && d <= window(b) && (!best || d < best.d)) best = { b, d };
     }
-    if (best) { used.add(a.user.id); used.add(best.b.user.id); startGame(a.user, best.b.user, a.tc); }
+    if (best) { used.add(a.user.id); used.add(best.b.user.id); startGame(a, best.b); }
   }
 }
 setInterval(tryMatch, 2000).unref();
@@ -151,13 +133,15 @@ export async function handleRanked(req, res, url, readBody, send) {
   if (!url.pathname.startsWith('/api/ranked/')) return false;
   const action = url.pathname.slice('/api/ranked/'.length);
 
+  const qGame = url.searchParams.get('game') || DEFAULT_GAME;
+  if ((action === 'leaderboard' || action === 'history') && !isGame(qGame)) throw fail(400, 'Jeu inconnu');
   if (action === 'leaderboard' && req.method === 'GET') {
-    send(res, 200, await store.leaderboard(20));
+    send(res, 200, await store.leaderboard(20, qGame));
     return true;
   }
   if (action === 'history' && req.method === 'GET') {
     const u = await requireUser(req);
-    send(res, 200, await store.recentGames(u.id, 8));
+    send(res, 200, await store.recentGames(u.id, 8, qGame));
     return true;
   }
 
@@ -169,7 +153,9 @@ export async function handleRanked(req, res, url, readBody, send) {
     conns.get(u.id).add(res);
     const g = games.get(userGame.get(u.id));
     const q = queue.get(u.id);
-    res.write(`event: hello\ndata: ${JSON.stringify({ me: u, tcs: TIME_CONTROLS, queue: q ? { tc: q.tc, since: q.since } : null, game: g ? view(g, u.id) : null })}\n\n`);
+    const ratings = await store.ratings(u.id).catch(() => ({}));
+    const tcs = Object.fromEntries(Object.keys(GAMES).filter(isGame).map((id) => [id, tcsOf(id)]));
+    res.write(`event: hello\ndata: ${JSON.stringify({ me: u, ratings, tcs, queue: q ? { game: q.game, tc: q.tc, since: q.since } : null, game: g ? view(g, u.id) : null })}\n\n`);
     if (g) emit(g.players[g.players.w.id === u.id ? 'b' : 'w'].id, 'opp-status', { online: true });
     req.on('close', () => {
       const set = conns.get(u.id);
@@ -189,10 +175,13 @@ export async function handleRanked(req, res, url, readBody, send) {
   const body = await readBody(req);
 
   if (action === 'queue') {
+    const game = body.game == null ? DEFAULT_GAME : String(body.game);
+    if (!isGame(game)) throw fail(400, 'Jeu inconnu');
     const tc = String(body.tc);
-    if (!TIME_CONTROLS[tc]) throw fail(400, 'Cadence inconnue');
+    if (!tcsOf(game)[tc]) throw fail(400, 'Cadence inconnue');
     if (userGame.has(u.id)) throw fail(409, 'Tu as déjà une partie en cours');
-    queue.set(u.id, { user: u, tc, since: Date.now() });
+    const rating = game === 'chess' ? u.rating : (await store.ratings(u.id))[game]?.rating ?? 1200;
+    queue.set(u.id, { user: u, game, tc, rating, since: Date.now() });
     tryMatch();
     send(res, 200, { ok: true, queued: queue.has(u.id) ? tc : null });
     return true;
@@ -201,9 +190,9 @@ export async function handleRanked(req, res, url, readBody, send) {
 
   if (action === 'chat') {
     const cur = games.get(userGame.get(u.id));
-    const ref = cur ? { id: cur.id, color: cur.players.w.id === u.id ? 'w' : 'b' } : lastGame.get(u.id);
+    const ref = cur ? { id: cur.id, game: cur.game, color: cur.players.w.id === u.id ? 'w' : 'b' } : lastGame.get(u.id);
     if (!ref || !chatOpen('r-' + ref.id)) throw fail(409, 'Aucune partie en cours');
-    postChat('r-' + ref.id, ref.color === 'w' ? 'BLANC' : 'NOIR', u.username, body.text, 'u' + u.id);
+    postChat('r-' + ref.id, GAMES[ref.game].tags[ref.color], u.username, body.text, 'u' + u.id);
     send(res, 200, { ok: true });
     return true;
   }
@@ -214,23 +203,23 @@ export async function handleRanked(req, res, url, readBody, send) {
   const oppId = g.players[other(color)].id;
 
   if (action === 'move') {
-    if (g.chess.turn() !== color) throw fail(409, "Ce n'est pas ton tour");
+    if (g.pos.turn() !== color) throw fail(409, "Ce n'est pas ton tour");
     const now = Date.now();
     const running = clockRunning(g);
     if (running) {
       const left = g.clock[color] - (now - g.turnStart);
       if (left <= 0) { flag(g); throw fail(409, 'Temps écoulé'); }
     }
-    const mv = g.chess.move(String(body.uci || ''));
+    const mv = g.pos.move(String(body.move ?? body.uci ?? ''));
     if (!mv) throw fail(400, 'Coup illégal');
-    if (running) g.clock[color] = g.clock[color] - (now - g.turnStart) + TIME_CONTROLS[g.tc].inc;
+    if (running) g.clock[color] = g.clock[color] - (now - g.turnStart) + tcsOf(g.game)[g.tc].inc;
     g.turnStart = now;
     if (g.drawOffer === other(color)) g.drawOffer = null; // jouer un coup refuse la nulle proposée
     const clock = clockView(g);
-    const moves = g.chess.history.map((m) => m.uci);
+    const moves = g.pos.history;
     for (const id of [u.id, oppId]) emit(id, 'move', { gameId: g.id, moves, clock, drawOffer: g.drawOffer });
     watchRanked.move(g, clock);
-    const r = g.chess.result();
+    const r = g.pos.result();
     if (r.over) await endGame(g, r.winner === 'w' ? '1-0' : r.winner === 'b' ? '0-1' : '1/2-1/2', r.reason);
     else schedule(g);
     send(res, 200, { ok: true });
@@ -238,7 +227,7 @@ export async function handleRanked(req, res, url, readBody, send) {
   }
 
   if (action === 'resign') {
-    if (g.chess.history.length < 2) await endGame(g, null, 'annulée par un joueur', true);
+    if (g.pos.history.length < 2) await endGame(g, null, 'annulée par un joueur', true);
     else await endGame(g, color === 'w' ? '0-1' : '1-0', 'abandon');
     send(res, 200, { ok: true });
     return true;

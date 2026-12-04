@@ -1,14 +1,14 @@
 // Mode spectateur : liste des parties en cours (en ligne et contre l'IA) et diffusion en direct (SSE).
 // Tout est en mémoire, comme le mode en ligne.
 import { randomBytes } from 'node:crypto';
-import { Chess } from '../public/chess.js';
+import { createGame, isGame, DEFAULT_GAME } from '../public/games/index.js';
 import { LEVELS } from './ai.js';
 import { currentUser } from './auth.js';
 
 let onlineName = () => null; // fourni par online.js (pseudo d'un joueur en ligne d'après son jeton)
 export const setOnlineNameResolver = (fn) => { onlineName = fn; };
 
-const games = new Map(); // id -> { id, kind, white, black, level, moves, comment, over, result, updatedAt, viewers:Set<res>, secret? }
+const games = new Map(); // id -> { id, game, kind, white, black, level, moves, comment, over, result, updatedAt, viewers:Set<res>, secret? }
 const KEEP_FINISHED_MS = 90_000; // une partie terminée reste visible 1 min 30
 const AI_IDLE_MS = 10 * 60_000; // une partie contre l'IA sans coup depuis 10 min disparaît
 const MAX_AI_GAMES = 300;
@@ -20,8 +20,8 @@ export const setViewersListener = (fn) => { onViewers = fn; };
 
 function snapshot(g) {
   return {
-    id: g.id, kind: g.kind, white: g.white, black: g.black,
-    level: g.level ? { id: g.level, name: LEVELS[g.level]?.name } : null,
+    id: g.id, game: g.game || DEFAULT_GAME, kind: g.kind, white: g.white, black: g.black,
+    level: g.level ? { id: g.level, name: g.levelName } : null,
     moves: g.moves, comment: g.comment || '', over: g.over, result: g.result, viewers: g.viewers.size,
     tc: g.tc || null, clock: g.clock ? { ...g.clock, age: Date.now() - g.clockAt } : null,
   };
@@ -54,16 +54,16 @@ function upsert(id, data) {
 
 // ----- parties en ligne (appelé par online.js) -----
 export const watchOnline = {
-  start: (g, whiteName, blackName) => upsert('o-' + g.id, { kind: 'online', white: whiteName, black: blackName, moves: [] }),
-  move: (g) => games.has('o-' + g.id) && upsert('o-' + g.id, { moves: g.chess.history.map((m) => m.uci) }),
+  start: (g, whiteName, blackName) => upsert('o-' + g.id, { game: g.game, kind: 'online', white: whiteName, black: blackName, moves: [] }),
+  move: (g) => games.has('o-' + g.id) && upsert('o-' + g.id, { moves: g.pos.history }),
   end: (g, winner, reason) => games.has('o-' + g.id) && upsert('o-' + g.id, { over: true, result: { winner, reason } }),
 };
 // ----- parties classées (appelé par ranked.js) -----
 const rname = (p) => `${p.username} (${p.rating})`;
 const rres = (r) => (r === '1-0' ? 'w' : r === '0-1' ? 'b' : null);
 export const watchRanked = {
-  start: (g, clock) => upsert('r-' + g.id, { kind: 'ranked', tc: g.tc, white: rname(g.players.w), black: rname(g.players.b), moves: [], clock, clockAt: Date.now() }),
-  move: (g, clock) => games.has('r-' + g.id) && upsert('r-' + g.id, { moves: g.chess.history.map((m) => m.uci), clock, clockAt: Date.now() }),
+  start: (g, clock) => upsert('r-' + g.id, { game: g.game, kind: 'ranked', tc: g.tc, white: rname(g.players.w), black: rname(g.players.b), moves: [], clock, clockAt: Date.now() }),
+  move: (g, clock) => games.has('r-' + g.id) && upsert('r-' + g.id, { moves: g.pos.history, clock, clockAt: Date.now() }),
   end: (g, result, reason, clock) => games.has('r-' + g.id) && upsert('r-' + g.id, { over: true, result: { winner: rres(result), reason }, clock, clockAt: Date.now() }),
 };
 
@@ -79,6 +79,8 @@ setInterval(() => {
 setInterval(() => { for (const g of games.values()) for (const res of g.viewers) try { res.write(': ping\n\n'); } catch {} }, 20_000).unref();
 
 const fail = (status, error) => Object.assign(new Error(error), { status });
+// Niveaux de l'IA de chaque jeu (pour l'étiquette « IA · niveau »)
+const aiLevels = (game) => (game === 'chess' ? LEVELS : {});
 
 // ----- discussion de partie -----
 const chats = new Map(); // watchId -> [{ tag, name, text, at }]
@@ -163,20 +165,25 @@ export async function handleWatch(req, res, url, readBody, send) {
     const secret = String(b.secret || '');
     if (g && g.secret !== secret) throw fail(403, 'Interdit');
     if (!g && [...games.values()].filter((x) => x.kind === 'ai').length >= MAX_AI_GAMES) return send(res, 200, { viewers: 0 }), true;
-    const chess = new Chess();
-    for (const u of b.moves) if (!chess.move(String(u))) throw fail(400, 'Coup illégal');
+    const game = b.game == null ? DEFAULT_GAME : String(b.game);
+    if (!isGame(game)) throw fail(400, 'Jeu inconnu');
+    if (g && g.game !== game) throw fail(400, 'Jeu différent');
+    const pos = createGame(game);
+    for (const u of b.moves) if (!pos.move(String(u))) throw fail(400, 'Coup illégal');
     const color = b.color === 'b' ? 'b' : 'w';
     const name = NAME_RE.test(String(b.name || '').trim()) ? String(b.name).trim() : 'Anonyme';
-    const level = LEVELS[+b.level] ? +b.level : 2;
-    const ai = `IA · ${LEVELS[level].name}`;
-    const r = chess.result();
+    const levels = aiLevels(game);
+    const level = levels[+b.level] ? +b.level : 2;
+    const levelName = levels[level]?.name || '';
+    const ai = levelName ? `IA · ${levelName}` : 'IA';
+    const r = pos.result();
     let over = false, result = null;
     if (r.over) { over = true; result = { winner: r.winner, reason: r.reason }; }
     else if (b.resigned) { over = true; result = { winner: color === 'w' ? 'b' : 'w', reason: 'abandon' }; }
     if (g?.over && !over) { clearTimeout(g.removeTimer); } // « annuler » après la fin : la partie reprend
     g = upsert(key, {
-      kind: 'ai', secret, level, white: color === 'w' ? name : ai, black: color === 'w' ? ai : name,
-      moves: chess.history.map((m) => m.uci), comment: typeof b.comment === 'string' ? b.comment.slice(0, 300) : g?.comment || '', over, result,
+      game, kind: 'ai', secret, level, levelName, white: color === 'w' ? name : ai, black: color === 'w' ? ai : name,
+      moves: pos.history, comment: typeof b.comment === 'string' ? b.comment.slice(0, 300) : g?.comment || '', over, result,
     });
     send(res, 200, { viewers: g.viewers.size });
     return true;
