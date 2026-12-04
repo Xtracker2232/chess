@@ -1,0 +1,134 @@
+// Mode spectateur : liste des parties en cours (en ligne et contre l'IA) et diffusion en direct (SSE).
+// Tout est en mémoire, comme le mode en ligne.
+import { randomBytes } from 'node:crypto';
+import { Chess } from '../public/chess.js';
+import { LEVELS } from './ai.js';
+
+const games = new Map(); // id -> { id, kind, white, black, level, moves, comment, over, result, updatedAt, viewers:Set<res>, secret? }
+const KEEP_FINISHED_MS = 90_000; // une partie terminée reste visible 1 min 30
+const AI_IDLE_MS = 10 * 60_000; // une partie contre l'IA sans coup depuis 10 min disparaît
+const MAX_AI_GAMES = 300;
+const ID_RE = /^[A-Za-z0-9_-]{12,40}$/;
+const NAME_RE = /^[\p{L}\p{N}_\-. ]{2,16}$/u;
+
+let onViewers = () => {}; // rappel pour prévenir les joueurs en ligne du nombre de spectateurs
+export const setViewersListener = (fn) => { onViewers = fn; };
+
+function snapshot(g) {
+  return {
+    id: g.id, kind: g.kind, white: g.white, black: g.black,
+    level: g.level ? { id: g.level, name: LEVELS[g.level]?.name } : null,
+    moves: g.moves, comment: g.comment || '', over: g.over, result: g.result, viewers: g.viewers.size,
+  };
+}
+
+function push(g, event = 'state', data = snapshot(g)) {
+  const msg = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
+  for (const res of g.viewers) try { res.write(msg); } catch {}
+}
+
+function scheduleRemoval(g) {
+  clearTimeout(g.removeTimer);
+  g.removeTimer = setTimeout(() => {
+    push(g, 'gone', { id: g.id });
+    for (const res of g.viewers) try { res.end(); } catch {}
+    games.delete(g.id);
+  }, KEEP_FINISHED_MS);
+  g.removeTimer.unref?.();
+}
+
+function upsert(id, data) {
+  let g = games.get(id);
+  if (!g) { g = { id, viewers: new Set(), moves: [], over: false, result: null }; games.set(id, g); }
+  Object.assign(g, data, { updatedAt: Date.now() });
+  if (g.over) scheduleRemoval(g);
+  push(g);
+  return g;
+}
+
+// ----- parties en ligne (appelé par online.js) -----
+export const watchOnline = {
+  start: (g, whiteName, blackName) => upsert('o-' + g.id, { kind: 'online', white: whiteName, black: blackName, moves: [] }),
+  move: (g) => games.has('o-' + g.id) && upsert('o-' + g.id, { moves: g.chess.history.map((m) => m.uci) }),
+  end: (g, winner, reason) => games.has('o-' + g.id) && upsert('o-' + g.id, { over: true, result: { winner, reason } }),
+};
+export const viewersOf = (onlineGameId) => games.get('o-' + onlineGameId)?.viewers.size || 0;
+
+// Nettoyage des parties contre l'IA abandonnées
+setInterval(() => {
+  const now = Date.now();
+  for (const g of games.values()) if (g.kind === 'ai' && !g.over && now - g.updatedAt > AI_IDLE_MS) { g.over = true; g.result = { winner: null, reason: 'partie abandonnée' }; push(g); scheduleRemoval(g); }
+}, 60_000).unref();
+
+// Ping pour garder les flux ouverts derrière le proxy Railway
+setInterval(() => { for (const g of games.values()) for (const res of g.viewers) try { res.write(': ping\n\n'); } catch {} }, 20_000).unref();
+
+const fail = (status, error) => Object.assign(new Error(error), { status });
+
+export async function handleWatch(req, res, url, readBody, send) {
+  const path = url.pathname;
+  if (!path.startsWith('/api/watch/')) return false;
+  const action = path.slice('/api/watch/'.length);
+
+  // Liste des parties
+  if (action === 'games' && req.method === 'GET') {
+    const list = [...games.values()]
+      .filter((g) => g.moves.length > 0 || g.kind === 'online')
+      .sort((a, b) => (a.over - b.over) || (b.viewers.size - a.viewers.size) || (b.updatedAt - a.updatedAt))
+      .slice(0, 60)
+      .map((g) => { const s = snapshot(g); delete s.comment; s.moveCount = s.moves.length; s.lastMove = s.moves.at(-1) || null; delete s.moves; return s; });
+    send(res, 200, list);
+    return true;
+  }
+
+  // Flux en direct d'une partie
+  if (action === 'stream' && req.method === 'GET') {
+    const g = games.get(url.searchParams.get('id') || '');
+    res.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-cache, no-transform', connection: 'keep-alive', 'x-accel-buffering': 'no' });
+    if (!g) { res.write('retry: 3600000\n'); res.end('event: gone\ndata: {}\n\n'); return true; }
+    g.viewers.add(res);
+    push(g); // tout le monde reçoit le nouveau nombre de spectateurs
+    if (g.kind === 'online') onViewers(g.id.slice(2), g.viewers.size);
+    req.on('close', () => {
+      g.viewers.delete(res);
+      push(g);
+      if (g.kind === 'online') onViewers(g.id.slice(2), g.viewers.size);
+    });
+    return true;
+  }
+
+  // Une partie contre l'IA signale son état (après chaque coup, abandon, etc.)
+  if (action === 'report' && req.method === 'POST') {
+    const b = await readBody(req);
+    const id = String(b.id || '');
+    if (!ID_RE.test(id)) throw fail(400, 'id invalide');
+    if (!Array.isArray(b.moves) || b.moves.length > 600) throw fail(400, 'moves invalide');
+    const key = 'a-' + id;
+    let g = games.get(key);
+    const secret = String(b.secret || '');
+    if (g && g.secret !== secret) throw fail(403, 'Interdit');
+    if (!g && [...games.values()].filter((x) => x.kind === 'ai').length >= MAX_AI_GAMES) return send(res, 200, { viewers: 0 }), true;
+    const chess = new Chess();
+    for (const u of b.moves) if (!chess.move(String(u))) throw fail(400, 'Coup illégal');
+    const color = b.color === 'b' ? 'b' : 'w';
+    const name = NAME_RE.test(String(b.name || '').trim()) ? String(b.name).trim() : 'Anonyme';
+    const level = LEVELS[+b.level] ? +b.level : 2;
+    const ai = `IA · ${LEVELS[level].name}`;
+    const r = chess.result();
+    let over = false, result = null;
+    if (r.over) { over = true; result = { winner: r.winner, reason: r.reason }; }
+    else if (b.resigned) { over = true; result = { winner: color === 'w' ? 'b' : 'w', reason: 'abandon' }; }
+    if (g?.over && !over) { clearTimeout(g.removeTimer); } // « annuler » après la fin : la partie reprend
+    g = upsert(key, {
+      kind: 'ai', secret, level, white: color === 'w' ? name : ai, black: color === 'w' ? ai : name,
+      moves: chess.history.map((m) => m.uci), comment: typeof b.comment === 'string' ? b.comment.slice(0, 300) : g?.comment || '', over, result,
+    });
+    send(res, 200, { viewers: g.viewers.size });
+    return true;
+  }
+
+  send(res, 404, { error: 'Action inconnue' });
+  return true;
+}
+
+export const newId = () => randomBytes(12).toString('base64url');

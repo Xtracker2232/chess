@@ -10,14 +10,14 @@ const MODELS = {
 };
 
 export const LEVELS = {
-  1: { name: 'Débutant', desc: 'Claude Haiku joue comme un joueur de club débutant (~800 Elo).', mode: 'claude', model: 'fast',
+  1: { name: 'Débutant', desc: 'L\'IA joue comme un joueur de club débutant (~800 Elo).', mode: 'claude', model: 'fast',
        persona: "Tu joues comme un débutant sympathique d'environ 800 Elo : tu développes tes pièces, mais tu rates parfois des menaces et tu fais des coups naturels plutôt que précis. Ne joue PAS le meilleur coup à chaque fois." },
-  2: { name: 'Intermédiaire', desc: 'Claude Sonnet joue sérieusement.', mode: 'claude', model: 'mid',
+  2: { name: 'Intermédiaire', desc: 'L\'IA joue sérieusement.', mode: 'claude', model: 'mid',
        persona: 'Tu es un bon joueur de club (~1500 Elo). Joue un coup solide : vérifie les pièces en prise et les menaces simples.' },
-  3: { name: 'Avancé', desc: 'Claude Opus réfléchit avant chaque coup.', mode: 'claude', model: 'strong', think: true,
+  3: { name: 'Avancé', desc: 'L\'IA réfléchit avant chaque coup.', mode: 'claude', model: 'strong', think: true,
        persona: "Tu es un joueur fort. Avant de répondre, analyse brièvement : menaces adverses, captures, échecs, pièces non protégées, puis choisis le meilleur coup." },
-  4: { name: 'Maître', desc: 'Stockfish propose ses meilleurs coups, Claude choisit et commente (~2400+ Elo).', mode: 'hybrid', model: 'mid', multipv: 4, depth: 16 },
-  5: { name: 'Grand Maître ☠', desc: 'Stockfish à pleine puissance (~3500 Elo) + commentaires de Claude. Quasi imbattable.', mode: 'engine', model: 'fast' },
+  4: { name: 'Maître', desc: 'Stockfish propose ses meilleurs coups, l\'IA choisit et commente (~2400+ Elo).', mode: 'hybrid', model: 'mid', multipv: 4, depth: 16 },
+  5: { name: 'Grand Maître ☠', desc: 'Stockfish à pleine puissance (~3500 Elo) + commentaires de l\'IA. Quasi imbattable.', mode: 'engine', model: 'fast' },
 };
 
 export const hasKey = () => !!process.env.ANTHROPIC_API_KEY;
@@ -30,7 +30,7 @@ async function callClaude({ model, system, messages, maxTokens = 400 }) {
     body: JSON.stringify({ model: MODELS[model] || model, max_tokens: maxTokens, system, messages }),
     signal: AbortSignal.timeout(90000),
   });
-  if (!r.ok) throw new Error(`API Claude ${r.status} : ${(await r.text()).slice(0, 300)}`);
+  if (!r.ok) throw new Error(`API IA ${r.status} : ${(await r.text()).slice(0, 300)}`);
   const d = await r.json();
   return d.content.filter((b) => b.type === 'text').map((b) => b.text).join('');
 }
@@ -49,7 +49,7 @@ function describe(game) {
   return `Position (FEN) : ${game.fen()}\nPartie jusqu'ici : ${game.pgnMoves() || '(début de partie)'}\nTu joues ${sideName(game.turn())}.${game.inCheck() ? ' Tu es en ÉCHEC.' : ''}`;
 }
 
-const SYSTEM = `Tu es Claude, adversaire dans une partie d'échecs en ligne. Tu parles français, avec un ton joueur et un peu taquin, jamais méchant.
+const SYSTEM = `Tu es l'adversaire (une IA) dans une partie d'échecs en ligne. Ne donne jamais ton nom ni celui de ton créateur. Tu parles français, avec un ton joueur et un peu taquin, jamais méchant.
 Réponds TOUJOURS en terminant par un objet JSON sur une seule ligne : {"move":"<coup en notation SAN, exactement tel qu'il apparaît dans la liste des coups légaux>","comment":"<une phrase courte adressée à ton adversaire>"}`;
 
 // Claude choisit seul son coup parmi les coups légaux.
@@ -63,7 +63,7 @@ async function claudeMove(game, level) {
     if (m) return { move: m, comment: j.comment || '' };
     msgs.push({ role: 'assistant', content: text }, { role: 'user', content: `« ${j?.move ?? '?'} » n'est pas un coup légal. Choisis exactement un coup dans cette liste : ${legal.join(', ')}. Réponds avec le JSON seul.` });
   }
-  throw new Error('Claude n’a pas proposé de coup légal');
+  throw new Error('L’IA n’a pas proposé de coup légal');
 }
 
 const fmtScore = (c) => (c.mate != null ? `mat en ${Math.abs(c.mate)} ${c.mate > 0 ? 'pour toi' : 'contre toi'}` : `${(c.cp / 100).toFixed(2)} pion(s)`);
@@ -107,7 +107,7 @@ async function commentOn(game, san, evalTxt) {
   try {
     const text = await callClaude({
       model: 'fast', maxTokens: 150,
-      system: "Tu es Claude, adversaire d'échecs quasi imbattable. Une seule phrase courte en français, confiante et taquine, jamais méchante. Pas de JSON.",
+      system: "Tu es une IA adversaire d'échecs quasi imbattable. Ne donne jamais ton nom. Une seule phrase courte en français, confiante et taquine, jamais méchante. Pas de JSON.",
       messages: [{ role: 'user', content: `${describe(game)}\nTu vas jouer ${san}. Évaluation : ${evalTxt}. Commente ton coup à ton adversaire.` }],
     });
     return text.trim().replace(/^"|"$/g, '');

@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { aiMove, LEVELS, hasKey } from './ai.js';
 import { stockfish } from './stockfish.js';
 import { handleOnline, onlineCount } from './online.js';
+import { handleWatch } from './watch.js';
 
 const PUBLIC = fileURLToPath(new URL('../public/', import.meta.url));
 const PORT = process.env.PORT || 3000;
@@ -29,6 +30,7 @@ http.createServer(async (req, res) => {
       return send(res, 200, { ok: true, claude: hasKey(), stockfish: stockfish.available(), online: onlineCount() });
     }
     if (await handleOnline(req, res, url, readBody, send)) return;
+    if (await handleWatch(req, res, url, readBody, send)) return;
     if (url.pathname === '/api/levels') {
       return send(res, 200, Object.entries(LEVELS).map(([id, l]) => ({ id: +id, name: l.name, desc: l.desc })));
     }

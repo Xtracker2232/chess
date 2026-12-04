@@ -2,6 +2,7 @@
 // Tout est effacé au redémarrage du serveur. Communication : Server-Sent Events + POST.
 import { randomBytes } from 'node:crypto';
 import { Chess } from '../public/chess.js';
+import { watchOnline, viewersOf, setViewersListener } from './watch.js';
 
 const players = new Map(); // id -> joueur
 const byToken = new Map(); // token -> joueur
@@ -26,12 +27,13 @@ function broadcastPlayers() { // regroupe les mises à jour rapprochées
 function gameView(g, p) {
   const color = g.white === p.id ? 'w' : 'b';
   const opp = players.get(color === 'w' ? g.black : g.white);
-  return { gameId: g.id, color, opp: { id: opp?.id, name: opp?.name || '?' }, moves: g.chess.history.map((m) => m.uci) };
+  return { gameId: g.id, color, opp: { id: opp?.id, name: opp?.name || '?' }, moves: g.chess.history.map((m) => m.uci), viewers: viewersOf(g.id) };
 }
 
 function endGame(g, winner, reason) {
   if (g.over) return;
   g.over = true;
+  watchOnline.end(g, winner, reason);
   for (const id of [g.white, g.black]) {
     const p = players.get(id);
     if (p) { p.gameId = null; emit(p, 'end', { gameId: g.id, winner, reason }); }
@@ -136,6 +138,7 @@ export async function handleOnline(req, res, url, readBody, send) {
     const whiteFirst = Math.random() < 0.5;
     const g = { id: rid(6), white: whiteFirst ? from.id : p.id, black: whiteFirst ? p.id : from.id, chess: new Chess(), over: false };
     games.set(g.id, g);
+    watchOnline.start(g, players.get(g.white).name, players.get(g.black).name);
     for (const x of [p, from]) {
       x.gameId = g.id;
       for (const id of x.incoming) emit(players.get(id), 'declined', { by: x.id, name: x.name });
@@ -156,6 +159,7 @@ export async function handleOnline(req, res, url, readBody, send) {
   if (action === 'move') {
     if (g.chess.turn() !== color) throw fail(409, "Ce n'est pas ton tour");
     if (!g.chess.move(String(body.uci || ''))) throw fail(400, 'Coup illégal');
+    watchOnline.move(g);
     const moves = g.chess.history.map((m) => m.uci);
     emit(p, 'move', { gameId: g.id, moves });
     emit(opp, 'move', { gameId: g.id, moves });
@@ -170,5 +174,11 @@ export async function handleOnline(req, res, url, readBody, send) {
   send(res, 404, { error: 'Action inconnue' });
   return true;
 }
+
+// Prévenir les deux joueurs quand le nombre de spectateurs change
+setViewersListener((gameId, count) => {
+  const g = games.get(gameId);
+  if (g) for (const id of [g.white, g.black]) emit(players.get(id), 'viewers', { gameId, count });
+});
 
 export const onlineCount = () => players.size;
