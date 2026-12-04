@@ -10,7 +10,8 @@ const boardEl = $('board');
 
 const S = { mode: 'ai', game: new Chess(), color: 'w', colorPick: 'w', level: 2, flipped: false, selected: null, busy: false, gid: 0, over: false, levels: [], glyph: false };
 // état du mode en ligne
-const W = { id: null, es: null, list: [], snap: null, timer: null };
+const W = { id: null, es: null, list: [], snap: null, snapAt: 0, timer: null };
+const R = { user: null, es: null, tcs: null, tc: (() => { try { return localStorage.getItem('rk-tc') || '3+2'; } catch { return '3+2'; } })(), queue: null, game: null, clock: null, clockAt: 0, oppOnline: true, board: [], history: [] };
 const O = { token: null, me: null, es: null, players: [], incoming: [], sent: new Set(), game: null, lastOpp: null, oppAway: false, viewers: 0 };
 const esc = (t) => String(t ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const initial = (n) => (String(n || '?').trim()[0] || '?').toUpperCase();
@@ -64,16 +65,25 @@ function render() {
   renderMoves();
   renderMaterial();
   const online = S.mode === 'online';
-  const waitingOpp = online && O.game && !S.over && g.turn() !== S.color;
+  const ranked = S.mode === 'ranked';
+  const waitingOpp = (online && O.game && !S.over && g.turn() !== S.color) || (ranked && R.game && !S.over && g.turn() !== S.color);
   const nv = S.mode === 'ai' ? S.viewers || 0 : online && O.game ? O.viewers : 0;
   $('viewers').classList.toggle('hidden', !nv);
   $('viewers').textContent = `👁 ${nv}`;
   $('thinking').classList.toggle('hidden', !(S.busy || waitingOpp));
   $('undo').disabled = S.busy || g.history.length === 0;
-  $('resign').disabled = S.over || (online ? !O.game : g.history.length === 0);
+  $('resign').disabled = S.over || (online ? !O.game : ranked ? !R.game : g.history.length === 0);
   if (S.mode === 'watch') $('status').textContent = !W.snap ? '' : S.over ? 'Terminé' : `Trait aux ${g.turn() === 'w' ? 'Blancs' : 'Noirs'}`;
+  else if (ranked && !R.game) $('status').textContent = S.over ? 'Terminé' : '';
   else $('status').textContent = S.over ? 'Terminé' : g.inCheck() && g.turn() === S.color ? 'Échec !' : g.turn() === S.color && !S.busy ? 'À toi' : '';
-  if (online) {
+  if (ranked) {
+    const opp = R.game?.opp, me = R.game?.me || R.user;
+    const oppName = opp ? `${opp.username} (${opp.rating})` : 'Adversaire';
+    $('topName').textContent = oppName + (R.game && !R.oppOnline ? ' · déconnecté' : '');
+    $('topAvatar').textContent = initial(opp?.username || '?');
+    $('botName').textContent = me ? `${me.username} (${me.rating})` : 'Vous';
+    $('botAvatar').textContent = initial(me?.username || 'V');
+  } else if (online) {
     const opp = O.game?.opp?.name || O.lastOpp?.name || 'En attente…';
     $('topName').textContent = opp + (O.oppAway && O.game ? ' · déconnecté' : '');
     $('topAvatar').textContent = initial(opp);
@@ -92,8 +102,9 @@ function render() {
     $('botName').textContent = 'Vous';
     $('botAvatar').textContent = 'V';
   }
+  renderClocks();
   const res = g.result();
-  if (res.over && !S.over) finish(res);
+  if (res.over && !S.over && !ranked) finish(res);
 }
 
 function renderMaterial() {
@@ -152,7 +163,7 @@ function finish(res) {
 }
 
 // ---------- coups ----------
-const canPlay = () => S.mode !== 'watch' && !S.busy && !S.over && S.game.turn() === S.color && (S.mode === 'ai' || !!O.game);
+const canPlay = () => S.mode !== 'watch' && !S.busy && !S.over && S.game.turn() === S.color && (S.mode === 'ai' || (S.mode === 'online' && !!O.game) || (S.mode === 'ranked' && !!R.game));
 
 function choosePromotion() {
   return new Promise((resolve) => {
@@ -176,7 +187,9 @@ async function tryMove(from, to) {
   S.selected = null;
   save();
   render();
-  if (S.mode === 'online') {
+  if (S.mode === 'ranked') {
+    rkApi('move', { uci: mv.uci }).catch((e) => { toast(e.message); if (S.game.history.at(-1)?.uci === mv.uci) { S.game.undo(); render(); } });
+  } else if (S.mode === 'online') {
     api('move', { uci: mv.uci }).catch((e) => { toast(e.message); if (S.game.history.at(-1)?.uci === mv.uci) { S.game.undo(); render(); } });
   } else { report(); if (!S.game.isGameOver()) aiTurn(); }
   return true;
@@ -272,6 +285,7 @@ function setLevel(id) {
 
 $('newGame').onclick = newGame;
 $('overNew').onclick = () => {
+  if (S.mode === 'ranked') { $('over').classList.add('hidden'); return rkQueue(); }
   if (S.mode !== 'online') return newGame();
   $('over').classList.add('hidden');
   const opp = O.lastOpp && O.players.find((p) => p.id === O.lastOpp.id);
@@ -285,6 +299,7 @@ $('resign').onclick = () => {
   if (b.classList.contains('armed')) {
     b.classList.remove('armed');
     if (S.mode === 'online') return api('resign').catch((e) => toast(e.message));
+    if (S.mode === 'ranked') return rkApi('resign').catch((e) => toast(e.message));
     return finish({ resign: true });
   }
   b.classList.add('armed');
@@ -335,11 +350,14 @@ function loadAI() {
 function setMode(m) {
   if (m === S.mode) return;
   if (m !== 'online' && O.game) return toast('Partie en ligne en cours');
+  if (m !== 'ranked' && R.game) return toast('Partie classée en cours');
   if (S.mode === 'watch') stopWatching();
   S.mode = m;
   try { const x = JSON.parse(sessionStorage.getItem('chess-online') || 'null'); if (x) sessionStorage.setItem('chess-online', JSON.stringify({ ...x, mode: m })); } catch {}
   document.body.classList.toggle('online-mode', m === 'online');
   document.body.classList.toggle('watch-mode', m === 'watch');
+  document.body.classList.toggle('ranked-mode', m === 'ranked');
+  $('rankedCard').classList.toggle('hidden', m !== 'ranked');
   $('watchCard').classList.toggle('hidden', m !== 'watch');
   document.querySelectorAll('#tabs button').forEach((b) => b.classList.toggle('on', b.dataset.mode === m));
   $('onlineCard').classList.toggle('hidden', m !== 'online');
@@ -350,6 +368,10 @@ function setMode(m) {
     S.game = new Chess(); S.over = false; W.snap = null;
     say('Choisis une partie à regarder.');
     refreshGames(); render(); renderWatch();
+  } else if (m === 'ranked') {
+    S.gid++; S.busy = false; S.selected = null; S.flipped = false;
+    if (!R.game) { S.game = new Chess(); S.color = 'w'; S.over = false; say(R.user ? 'Choisis une cadence et lance une partie classée.' : 'Connecte-toi pour jouer en classé.'); }
+    render(); refreshBoards();
   } else {
     S.gid++; S.busy = false; S.selected = null; S.flipped = false;
     if (!O.game) { S.game = new Chess(); S.color = 'w'; S.over = false; say(O.token ? 'Défie un joueur de la liste.' : 'Choisis un pseudo pour jouer en ligne.'); }
@@ -357,6 +379,7 @@ function setMode(m) {
     if (!O.token) setTimeout(() => $('pseudo').focus(), 50);
   }
   renderLobby();
+  renderRanked();
 }
 document.querySelectorAll('#tabs button').forEach((b) => (b.onclick = () => setMode(b.dataset.mode)));
 
@@ -546,7 +569,7 @@ $('publicAi').onchange = (e) => {
 };
 
 // ---------- regarder les parties en cours ----------
-const kindLabel = (g) => (g.kind === 'online' ? 'En ligne' : g.level?.name ? `Contre l'IA · ${g.level.name}` : "Contre l'IA");
+const kindLabel = (g) => (g.kind === 'ranked' ? `Classé · ${g.tc}` : g.kind === 'online' ? 'En ligne' : g.level?.name ? `Contre l'IA · ${g.level.name}` : "Contre l'IA");
 function resultText(g, res = g?.result) {
   if (!g || !res) return 'Partie terminée.';
   if (!res.winner) return `Nulle (${res.reason}).`;
@@ -581,7 +604,7 @@ function renderWatch() {
   $('gameList').innerHTML = W.list.length ? W.list.map((g) => `
     <li class="${g.over ? 'over' : ''}">
       <div class="pn">${esc(g.white)}<span class="vs">contre</span>${esc(g.black)}
-        <div class="st"><span class="tag ${g.over ? 'done' : g.kind === 'online' ? 'on' : ''}">${g.over ? 'Terminée' : esc(kindLabel(g))}</span>coup ${Math.ceil(g.moveCount / 2) || 1}${g.viewers ? ` · 👁 ${g.viewers}` : ''}</div>
+        <div class="st"><span class="tag ${g.over ? 'done' : g.kind === 'online' || g.kind === 'ranked' ? 'on' : ''}">${g.over ? 'Terminée' : esc(kindLabel(g))}</span>coup ${Math.ceil(g.moveCount / 2) || 1}${g.viewers ? ` · 👁 ${g.viewers}` : ''}</div>
       </div>
       <button class="go" data-watch="${esc(g.id)}">Regarder</button>
     </li>`).join('') : `<li class="empty">Aucune partie en cours pour l'instant.</li>`;
@@ -600,7 +623,7 @@ function watchGame(id) {
     if (W.es !== es) return;
     const g = JSON.parse(e.data);
     const first = !W.snap;
-    W.snap = g;
+    W.snap = g; W.snapAt = Date.now();
     const cur = S.game.history.map((m) => m.uci);
     if (cur.length !== g.moves.length || cur.some((u, i) => u !== g.moves[i])) {
       S.game = new Chess();
@@ -633,6 +656,281 @@ $('watchLink').onclick = async () => {
   try { await navigator.clipboard.writeText(`${location.origin}/?regarder=${encodeURIComponent(W.id)}`); toast('Lien copié ✓'); } catch { toast('Copie impossible'); }
 };
 
+// ---------- pendule ----------
+function fmtClock(ms) {
+  if (ms < 10_000) return `${Math.floor(ms / 1000)}.${Math.floor((ms % 1000) / 100)}`;
+  const t = Math.ceil(ms / 1000);
+  return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`;
+}
+function clockSource() {
+  if (S.mode === 'ranked' && R.clock) return { c: R.clock, at: R.clockAt };
+  if (S.mode === 'watch' && W.snap?.clock) return { c: W.snap.clock, at: W.snapAt - (W.snap.clock.age || 0) };
+  return null;
+}
+function renderClocks() {
+  const src = clockSource();
+  for (const id of ['topClock', 'botClock']) $(id).classList.toggle('hidden', !src);
+  if (!src) return;
+  const { c, at } = src;
+  const bottom = (S.color === 'w') !== S.flipped ? 'w' : 'b';
+  for (const [id, col] of [['botClock', bottom], ['topClock', bottom === 'w' ? 'b' : 'w']]) {
+    const live = c.running && c.turn === col && !S.over;
+    const ms = Math.max(0, c[col] - (live ? Date.now() - at : 0));
+    const el = $(id);
+    el.textContent = fmtClock(ms);
+    el.classList.toggle('active', live);
+    el.classList.toggle('low', ms < 20_000 && c.running);
+  }
+  if (S.mode === 'ranked' && R.game && !c.running && c.firstMoveMs != null && S.game.turn() === S.color) {
+    $('status').textContent = `Premier coup : ${Math.ceil(Math.max(0, c.firstMoveMs - (Date.now() - at)) / 1000)} s`;
+  }
+}
+setInterval(() => {
+  if (clockSource()) renderClocks();
+  if (R.queue && S.mode === 'ranked') $('rkSearchInfo').textContent = `${R.queue.tc} · ${Math.floor((Date.now() - R.queue.since) / 1000)} s`;
+}, 100);
+
+// ---------- comptes ----------
+let authMode = 'login';
+function openAuth(mode = 'login') {
+  authMode = mode;
+  document.querySelectorAll('[data-auth]').forEach((b) => b.classList.toggle('on', b.dataset.auth === mode));
+  $('authPass2Wrap').classList.toggle('hidden', mode !== 'register');
+  $('authPass').autocomplete = mode === 'register' ? 'new-password' : 'current-password';
+  $('authSubmit').textContent = mode === 'register' ? 'Créer mon compte' : 'Se connecter';
+  $('authErr').textContent = '';
+  $('authModal').classList.remove('hidden');
+  setTimeout(() => $('authUser').focus(), 50);
+}
+document.querySelectorAll('[data-auth]').forEach((b) => (b.onclick = () => openAuth(b.dataset.auth)));
+document.querySelectorAll('[data-close]').forEach((b) => (b.onclick = () => $(b.dataset.close).classList.add('hidden')));
+['authModal', 'accountModal'].forEach((id) => $(id).addEventListener('click', (e) => { if (e.target.id === id) $(id).classList.add('hidden'); }));
+
+$('authForm').onsubmit = async (e) => {
+  e.preventDefault();
+  const username = $('authUser').value.trim(), password = $('authPass').value;
+  if (authMode === 'register' && password !== $('authPass2').value) { $('authErr').textContent = 'Les mots de passe ne correspondent pas'; return; }
+  const btn = $('authSubmit');
+  btn.disabled = true; $('authErr').textContent = '';
+  try {
+    const r = await fetch('/api/auth/' + authMode, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ username, password }) });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(d.error || 'Erreur');
+    $('authModal').classList.add('hidden');
+    $('authPass').value = ''; $('authPass2').value = '';
+    setUser(d.user);
+    toast(authMode === 'register' ? `Bienvenue ${d.user.username} !` : `Content de te revoir, ${d.user.username}`);
+  } catch (err) { $('authErr').textContent = err.message; }
+  finally { btn.disabled = false; }
+};
+
+function setUser(u) {
+  R.user = u;
+  if (u) { connectRanked(); if (!$('pseudo').value) $('pseudo').value = u.username.slice(0, 16); }
+  else { R.es?.close(); R.es = null; R.queue = null; }
+  renderAccount(); renderRanked(); refreshBoards();
+  if (S.mode === 'ranked' && !R.game) { say(u ? 'Choisis une cadence et lance une partie classée.' : 'Connecte-toi pour jouer en classé.'); render(); }
+}
+
+function renderAccount() {
+  const u = R.user;
+  $('account').innerHTML = u
+    ? `<button class="acc-chip" id="accBtn"><span class="avatar you">${esc(initial(u.username))}</span><span class="nm">${esc(u.username)}</span><span class="elo">${u.rating}</span></button>`
+    : `<button id="loginBtn" class="ghost-btn">Se connecter</button>`;
+  if (u) $('accBtn').onclick = () => {
+    $('accName').textContent = u.username;
+    $('accRating').textContent = u.rating; $('accPeak').textContent = u.peak;
+    $('accGames').textContent = u.games; $('accWdl').textContent = `${u.wins} / ${u.draws} / ${u.losses}`;
+    $('accountModal').classList.remove('hidden');
+  };
+  else $('loginBtn').onclick = () => openAuth('login');
+}
+
+$('logoutBtn').onclick = async () => {
+  if (R.game) return toast('Termine ta partie classée avant de te déconnecter');
+  if (R.queue) await rkApi('cancel').catch(() => {});
+  await fetch('/api/auth/logout', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' }).catch(() => {});
+  $('accountModal').classList.add('hidden');
+  setUser(null);
+  toast('Déconnecté');
+};
+
+async function initAccount() {
+  renderAccount();
+  try { const d = await (await fetch('/api/auth/me')).json(); if (d.user) setUser(d.user); } catch {}
+  refreshBoards();
+}
+
+// ---------- classé ----------
+const TC_FALLBACK = { '1+0': { name: 'Bullet' }, '2+1': { name: 'Bullet' }, '3+0': { name: 'Blitz' }, '3+2': { name: 'Blitz' }, '5+0': { name: 'Blitz' }, '10+0': { name: 'Rapide' }, '10+5': { name: 'Rapide' }, '15+10': { name: 'Rapide' } };
+
+async function rkApi(action, body = {}) {
+  const r = await fetch('/api/ranked/' + action, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  const d = await r.json().catch(() => ({}));
+  if (r.status === 401) setUser(null);
+  if (!r.ok) throw new Error(d.error || 'Erreur serveur');
+  return d;
+}
+
+function connectRanked() {
+  R.es?.close();
+  const es = new EventSource('/api/ranked/stream');
+  R.es = es;
+  const on = (ev, fn) => es.addEventListener(ev, (e) => { if (R.es === es) fn(JSON.parse(e.data || '{}')); });
+  on('hello', (d) => {
+    R.user = d.me; R.tcs = d.tcs; R.queue = d.queue;
+    if (d.game) { startRanked(d.game, true); setMode('ranked'); }
+    else if (R.game) { R.game = null; }
+    renderAccount(); renderRanked();
+  });
+  on('start', (g) => { startRanked(g); setMode('ranked'); });
+  on('move', (d) => {
+    if (R.game?.gameId !== d.gameId) return;
+    R.clock = d.clock; R.clockAt = Date.now(); R.game.drawOffer = d.drawOffer;
+    const cur = S.game.history.map((m) => m.uci);
+    if (cur.length !== d.moves.length || cur.some((u, i) => u !== d.moves[i])) {
+      S.game = new Chess();
+      for (const u of d.moves) S.game.move(u);
+      S.selected = null;
+      if (S.game.turn() === S.color) navigator.vibrate?.(40);
+    }
+    render(); renderRanked();
+  });
+  on('draw', (d) => {
+    if (R.game?.gameId !== d.gameId) return;
+    const mine = R.game.color;
+    if (d.drawOffer && d.drawOffer !== mine) toast('Ton adversaire propose la nulle');
+    if (d.declined && R.game.drawOffer === mine) toast('Nulle refusée');
+    R.game.drawOffer = d.drawOffer;
+    renderRanked();
+  });
+  on('opp-status', (d) => { R.oppOnline = d.online; $('rkOppAway').classList.toggle('hidden', d.online); render(); });
+  on('end', finishRanked);
+  on('logged-out', () => setUser(null));
+}
+
+function startRanked(g, resume = false) {
+  R.game = { gameId: g.gameId, tc: g.tc, color: g.color, me: g.me, opp: g.opp, drawOffer: g.drawOffer };
+  R.queue = null; R.clock = g.clock; R.clockAt = Date.now(); R.oppOnline = g.opp.online !== false;
+  S.gid++;
+  S.game = new Chess();
+  for (const u of g.moves) S.game.move(u);
+  S.color = g.color; S.flipped = false; S.over = false; S.selected = null; S.busy = false;
+  $('over').classList.add('hidden');
+  $('rkOppAway').classList.toggle('hidden', R.oppOnline);
+  say(resume ? `Reprise de ta partie classée contre ${g.opp.username}.` : `Partie classée ${g.tc} contre ${g.opp.username} (${g.opp.rating}). Tu as les ${g.color === 'w' ? 'Blancs' : 'Noirs'}.`);
+  if (!resume) { toast('Adversaire trouvé !'); navigator.vibrate?.([60, 40, 60]); }
+  render(); renderRanked();
+  if (window.innerWidth <= 720) document.querySelector('.stage').scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+function finishRanked(d) {
+  if (R.game?.gameId !== d.gameId) return;
+  const color = R.game.color, opp = R.game.opp;
+  R.lastTc = R.game.tc;
+  R.game = null;
+  R.clock = d.clock; R.clockAt = Date.now();
+  const cur = S.game.history.map((m) => m.uci);
+  if (d.moves && cur.join() !== d.moves.join()) { S.game = new Chess(); for (const u of d.moves) S.game.move(u); }
+  S.over = true;
+  let title, text = `Par ${d.reason}.`;
+  if (d.aborted) { title = 'Partie annulée'; text = `${d.reason[0].toUpperCase()}${d.reason.slice(1)}. Aucun point en jeu.`; }
+  else if (d.result === '1/2-1/2') title = 'Nulle';
+  else if ((d.result === '1-0') === (color === 'w')) title = 'Victoire 🏆';
+  else { title = 'Défaite'; text = `${opp.username} gagne par ${d.reason}.`; }
+  const r = d.ratings?.[color];
+  const box = $('overRating');
+  box.classList.toggle('hidden', !r);
+  if (r) {
+    const diff = r.after - r.before;
+    box.innerHTML = `Elo <b>${r.after}</b> <span class="delta ${diff >= 0 ? 'up' : 'down'}">${diff >= 0 ? '+' : ''}${diff}</span>`;
+    if (R.user) {
+      R.user.rating = r.after; R.user.peak = Math.max(R.user.peak, r.after); R.user.games++;
+      if (title === 'Nulle') R.user.draws++; else if (title === 'Défaite') R.user.losses++; else R.user.wins++;
+    }
+  }
+  $('overTitle').textContent = title;
+  $('overText').textContent = text;
+  $('overNew').textContent = 'Nouvelle partie';
+  say(title === 'Partie annulée' ? 'Partie annulée.' : `${title} · ${d.reason}.`);
+  setTimeout(() => $('over').classList.remove('hidden'), 400);
+  render(); renderRanked(); renderAccount(); refreshBoards();
+}
+
+async function rkQueue() {
+  if (!R.user) return openAuth('login');
+  const tc = R.tc;
+  R.queue = { tc, since: Date.now() };
+  S.game = new Chess(); S.over = false; S.color = 'w'; R.clock = null;
+  say(`Recherche d'un adversaire en ${tc}…`);
+  render(); renderRanked();
+  try { await rkApi('queue', { tc }); } catch (e) { R.queue = null; toast(e.message); renderRanked(); }
+}
+
+async function refreshBoards() {
+  try { R.board = await (await fetch('/api/ranked/leaderboard')).json(); } catch {}
+  if (R.user) { try { const r = await fetch('/api/ranked/history'); if (r.ok) R.history = await r.json(); } catch {} } else R.history = [];
+  renderRanked();
+}
+
+function renderRanked() {
+  const u = R.user;
+  document.body.classList.toggle('ranked-lobby', S.mode === 'ranked' && !R.game);
+  $('rkGuest').classList.toggle('hidden', !!u);
+  $('rkLobby').classList.toggle('hidden', !u || !!R.game);
+  $('rkGame').classList.toggle('hidden', !R.game);
+  $('rkBoards').classList.toggle('hidden', !!R.game);
+  if (u) {
+    $('rkRating').textContent = u.rating;
+    $('rkW').textContent = u.wins; $('rkD').textContent = u.draws; $('rkL').textContent = u.losses;
+  }
+  const tcs = R.tcs || TC_FALLBACK;
+  if (!tcs[R.tc]) R.tc = '3+2';
+  $('tcGrid').innerHTML = Object.entries(tcs).map(([k, v]) => `<button data-tc="${k}" class="${k === R.tc ? 'on' : ''}"><b>${k}</b><span>${v.name}</span></button>`).join('');
+  $('rkPick').classList.toggle('hidden', !!R.queue);
+  $('rkSearch').classList.toggle('hidden', !R.queue);
+  if (R.game) {
+    const g = R.game, oppCol = g.color === 'w' ? 'b' : 'w';
+    $('rkTc').textContent = g.tc;
+    $('rkOpp').textContent = `${g.opp.username} (${g.opp.rating})`;
+    $('rkDrawIn').classList.toggle('hidden', g.drawOffer !== oppCol);
+    $('rkDraw').disabled = g.drawOffer === g.color || S.game.history.length < 2;
+    $('rkDraw').textContent = g.drawOffer === g.color ? 'Nulle proposée…' : '½ Proposer nulle';
+  }
+  $('leaderboard').innerHTML = R.board.length
+    ? R.board.map((p, i) => `<li class="${u && p.id === u.id ? 'me' : ''}"><span class="pos">${i + 1}</span><span class="nm">${esc(p.username)}</span><span class="el">${p.rating}</span></li>`).join('')
+    : `<li class="empty">Aucune partie classée pour l'instant.</li>`;
+  $('rkHistWrap').classList.toggle('hidden', !u);
+  if (u) $('rkHistory').innerHTML = R.history.length ? R.history.map((g) => {
+    const white = g.white_id === u.id;
+    const score = g.result === '1/2-1/2' ? 'n' : (g.result === '1-0') === white ? 'v' : 'd';
+    const diff = white ? g.white_after - g.white_before : g.black_after - g.black_before;
+    return `<li><span class="res ${score}">${{ v: 'V', n: 'N', d: 'D' }[score]}</span><span class="who">${esc((white ? g.black_name : g.white_name) || '?')} <span class="tc">· ${esc(g.time_control)} · ${esc(g.reason)}</span></span><span class="delta ${diff >= 0 ? 'up' : 'down'}">${diff >= 0 ? '+' : ''}${diff}</span></li>`;
+  }).join('') : `<li class="empty">Pas encore de partie classée.</li>`;
+}
+
+$('tcGrid').onclick = (e) => {
+  const b = e.target.closest('[data-tc]');
+  if (!b) return;
+  R.tc = b.dataset.tc;
+  try { localStorage.setItem('rk-tc', R.tc); } catch {}
+  renderRanked();
+};
+$('rkPlay').onclick = rkQueue;
+$('rkCancel').onclick = () => { R.queue = null; renderRanked(); say('Recherche annulée.'); rkApi('cancel').catch(() => {}); };
+$('rkLogin').onclick = () => openAuth('login');
+$('rkRegister').onclick = () => openAuth('register');
+$('rkDraw').onclick = () => rkApi('draw').then(() => toast('Nulle proposée')).catch((e) => toast(e.message));
+$('rkDrawYes').onclick = () => rkApi('draw').catch((e) => toast(e.message));
+$('rkDrawNo').onclick = () => rkApi('decline').catch((e) => toast(e.message));
+$('rkResign').onclick = () => {
+  const b = $('rkResign');
+  if (!R.game) return;
+  if (b.classList.contains('armed')) { b.classList.remove('armed'); b.textContent = 'Abandonner'; return rkApi('resign').catch((e) => toast(e.message)); }
+  b.classList.add('armed'); b.textContent = 'Confirmer ?';
+  setTimeout(() => { b.classList.remove('armed'); b.textContent = 'Abandonner'; }, 2500);
+};
+
 // ---------- démarrage ----------
 (async () => {
   try {
@@ -649,10 +947,5 @@ $('watchLink').onclick = async () => {
   const toWatch = new URLSearchParams(location.search).get('regarder');
   if (toWatch && !O.game) { setMode('watch'); watchGame(toWatch); }
 
-  fetch('/api/health').then((r) => r.json()).then((h) => {
-    const el = $('health');
-    el.classList.add(h.claude ? 'ok' : 'warn');
-    el.querySelector('span').textContent = h.claude ? 'IA prête' : 'Clé API manquante';
-    el.title = `Stockfish : ${h.stockfish ? 'actif' : 'absent'}`;
-  }).catch(() => { $('health').querySelector('span').textContent = 'Hors ligne'; });
+  initAccount();
 })();

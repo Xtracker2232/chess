@@ -58,3 +58,9 @@ server/ai.js         niveaux et appels à l'API Claude
 server/stockfish.js  pilote UCI de Stockfish
 server/engine.js     moteur alpha-bêta de secours
 ```
+
+## Comptes et mode classé
+- Inscription / connexion avec nom d'utilisateur et mot de passe (haché avec scrypt, session dans un cookie sécurisé, valable 30 jours).
+- Mode **Classé** : file d'attente par cadence (1+0 à 15+10), pendule gérée par le serveur, classement Elo, nulle, abandon, historique et classement général.
+- Les données sont dans **PostgreSQL** : sur Railway, ajoutez la variable `DATABASE_URL` au service du jeu avec la valeur `${{Postgres.DATABASE_URL}}` (référence vers la base Railway). Les tables sont créées automatiquement au démarrage.
+- Sans `DATABASE_URL` (en local), les comptes sont gardés en mémoire et effacés au redémarrage.

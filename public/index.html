@@ -15,7 +15,7 @@
 
   <header class="top">
     <div class="brand"><span class="logo">♞</span><span>Échecs <b>Arena</b></span></div>
-    <div id="health" class="health"><i class="dot"></i><span>…</span></div>
+    <div id="account" class="account"><button id="loginBtn" class="ghost-btn">Se connecter</button></div>
   </header>
 
   <main class="layout">
@@ -26,6 +26,7 @@
           <div class="pname"><span id="topName">IA</span><span id="thinking" class="thinking hidden"><i></i><i></i><i></i></span></div>
           <div id="topMat" class="mat"></div>
         </div>
+        <div id="topClock" class="clock hidden"></div>
       </div>
 
       <div class="board-frame"><div id="board" class="board" aria-label="Échiquier"></div></div>
@@ -36,6 +37,7 @@
           <div class="pname"><span id="botName">Vous</span><span id="viewers" class="viewers hidden" title="Spectateurs"></span><span id="status" class="status"></span></div>
           <div id="botMat" class="mat"></div>
         </div>
+        <div id="botClock" class="clock hidden"></div>
       </div>
     </section>
 
@@ -43,6 +45,7 @@
       <div class="tabs" id="tabs">
         <button data-mode="ai" class="on"><svg viewBox="0 0 24 24"><rect x="4" y="7" width="16" height="12" rx="3"/><path d="M12 3v4M9 12h.01M15 12h.01"/></svg>Contre l'IA</button>
         <button data-mode="online"><svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><circle cx="17" cy="9" r="2.5"/><path d="M17 14.5a5 5 0 0 1 4.5 5"/></svg>En ligne<span id="onlineBadge" class="badge hidden"></span></button>
+        <button data-mode="ranked"><svg viewBox="0 0 24 24"><path d="M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0V4Z"/><path d="M17 5h3v2a4 4 0 0 1-3 3.9M7 5H4v2a4 4 0 0 0 3 3.9"/></svg>Classé</button>
         <button data-mode="watch"><svg viewBox="0 0 24 24"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg>Regarder<span id="watchBadge" class="badge live hidden"></span></button>
       </div>
 
@@ -73,6 +76,47 @@
         </div>
       </div>
 
+      <!-- ===== Classé ===== -->
+      <div id="rankedCard" class="card hidden">
+        <div id="rkGuest" class="rk-guest">
+          <div class="rk-title">Mode classé</div>
+          <p>Crée un compte pour jouer des parties chronométrées, gagner des points Elo et grimper au classement.</p>
+          <div class="row2"><button id="rkLogin" class="ghost-btn">Se connecter</button><button id="rkRegister" class="primary">Créer un compte</button></div>
+        </div>
+
+        <div id="rkLobby" class="hidden">
+          <div class="rk-me">
+            <div><div class="lbl">Ton Elo</div><div id="rkRating" class="rk-rating">1200</div></div>
+            <div class="rk-stats"><span><b id="rkW">0</b>V</span><span><b id="rkD">0</b>N</span><span><b id="rkL">0</b>D</span></div>
+          </div>
+          <div id="rkPick">
+            <div class="lbl">Cadence</div>
+            <div id="tcGrid" class="tc-grid"></div>
+            <button id="rkPlay" class="primary">Jouer en classé</button>
+          </div>
+          <div id="rkSearch" class="rk-search hidden">
+            <div class="spinner"></div>
+            <div><b>Recherche d'un adversaire…</b><div class="st" id="rkSearchInfo"></div></div>
+            <button id="rkCancel" class="ghost-btn">Annuler</button>
+          </div>
+        </div>
+
+        <div id="rkGame" class="hidden">
+          <div class="game-bar"><span>Classé · <b id="rkTc"></b> contre <b id="rkOpp"></b></span><span id="rkOppAway" class="away hidden">déconnecté…</span></div>
+          <div id="rkDrawIn" class="inv hidden"><span><b>Nulle proposée</b></span><button id="rkDrawYes" class="yes">Accepter</button><button id="rkDrawNo">✕</button></div>
+          <div class="row2"><button id="rkDraw">½ Proposer nulle</button><button id="rkResign" class="danger-btn">Abandonner</button></div>
+        </div>
+
+        <div id="rkBoards">
+          <div class="lbl list-lbl">Classement</div>
+          <ol id="leaderboard" class="board-list"></ol>
+          <div id="rkHistWrap" class="hidden">
+            <div class="lbl list-lbl">Mes dernières parties</div>
+            <ul id="rkHistory" class="hist-list"></ul>
+          </div>
+        </div>
+      </div>
+
       <!-- ===== Regarder ===== -->
       <div id="watchCard" class="card hidden">
         <div id="watchBar" class="watch-bar hidden">
@@ -80,7 +124,7 @@
             <button id="watchBack" class="ghost-btn">← Parties</button>
             <span id="watchLive" class="live-pill"><i></i>En direct</span>
           </div>
-          <div class="wb-players"><span class="chip w"></span><b id="wWhite"></b><span class="vs">contre</span><span class="chip b"></span><b id="wBlack"></b></div>
+          <div class="wb-players"><span class="wp"><span class="chip w"></span><b id="wWhite"></b></span><span class="vs">contre</span><span class="wp"><span class="chip b"></span><b id="wBlack"></b></span></div>
           <div class="wb-meta"><span id="wKind"></span><span id="wViewers"></span></div>
           <button id="watchLink" class="ghost-btn full">Copier le lien de la partie</button>
         </div>
@@ -130,7 +174,31 @@
     <div class="modal-box"><div class="lbl">Promotion</div><div id="promoChoices" class="promo-choices"></div></div>
   </div>
   <div id="over" class="modal hidden">
-    <div class="modal-box"><h2 id="overTitle"></h2><p id="overText"></p><button id="overNew" class="primary">Rejouer</button></div>
+    <div class="modal-box"><h2 id="overTitle"></h2><p id="overText"></p><div id="overRating" class="rating-delta hidden"></div><button id="overNew" class="primary">Rejouer</button></div>
+  </div>
+  <div id="authModal" class="modal hidden">
+    <div class="modal-box auth-box">
+      <div class="seg auth-tabs"><button data-auth="login" class="on">Connexion</button><button data-auth="register">Inscription</button></div>
+      <form id="authForm">
+        <label class="field"><span>Nom d'utilisateur</span><input id="authUser" autocomplete="username" autocapitalize="off" spellcheck="false" maxlength="20" required /></label>
+        <label class="field"><span>Mot de passe</span><input id="authPass" type="password" autocomplete="current-password" maxlength="100" required /></label>
+        <label class="field hidden" id="authPass2Wrap"><span>Confirme le mot de passe</span><input id="authPass2" type="password" autocomplete="new-password" maxlength="100" /></label>
+        <div id="authErr" class="err"></div>
+        <button id="authSubmit" class="primary" type="submit">Se connecter</button>
+      </form>
+      <button class="link modal-close" data-close="authModal">Fermer</button>
+    </div>
+  </div>
+  <div id="accountModal" class="modal hidden">
+    <div class="modal-box">
+      <h2 id="accName"></h2>
+      <div class="acc-grid">
+        <div><b id="accRating"></b><span>Elo</span></div><div><b id="accPeak"></b><span>Record</span></div>
+        <div><b id="accGames"></b><span>Parties</span></div><div><b id="accWdl"></b><span>V / N / D</span></div>
+      </div>
+      <button id="logoutBtn" class="ghost-btn full">Se déconnecter</button>
+      <button class="link modal-close" data-close="accountModal">Fermer</button>
+    </div>
   </div>
   <div id="toast" class="toast"></div>
 

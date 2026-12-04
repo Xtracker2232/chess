@@ -8,6 +8,11 @@
     "start": "node server/index.js",
     "test": "node test/perft.test.mjs"
   },
-  "engines": { "node": ">=20" },
-  "license": "MIT"
+  "engines": {
+    "node": ">=20"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "pg": "^8.13.0"
+  }
 }

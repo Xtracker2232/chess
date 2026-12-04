@@ -6,6 +6,9 @@ import { aiMove, LEVELS, hasKey } from './ai.js';
 import { stockfish } from './stockfish.js';
 import { handleOnline, onlineCount } from './online.js';
 import { handleWatch } from './watch.js';
+import { handleAuth } from './auth.js';
+import { handleRanked } from './ranked.js';
+import { store } from './db.js';
 
 const PUBLIC = fileURLToPath(new URL('../public/', import.meta.url));
 const PORT = process.env.PORT || 3000;
@@ -23,7 +26,7 @@ const readBody = (req) => new Promise((resolve, reject) => {
   req.on('error', reject);
 });
 
-http.createServer(async (req, res) => {
+const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://x');
   try {
     if (url.pathname === '/api/health') {
@@ -31,6 +34,8 @@ http.createServer(async (req, res) => {
     }
     if (await handleOnline(req, res, url, readBody, send)) return;
     if (await handleWatch(req, res, url, readBody, send)) return;
+    if (await handleAuth(req, res, url, readBody, send)) return;
+    if (await handleRanked(req, res, url, readBody, send)) return;
     if (url.pathname === '/api/levels') {
       return send(res, 200, Object.entries(LEVELS).map(([id, l]) => ({ id: +id, name: l.name, desc: l.desc })));
     }
@@ -50,8 +55,17 @@ http.createServer(async (req, res) => {
     return send(res, 200, file, TYPES[extname(rel)] || 'application/octet-stream');
   } catch (e) {
     if (!e.status || e.status >= 500) console.error(e);
-    return send(res, e.status || 500, { error: e.message });
+    return send(res, e.status || 500, { error: e.status ? e.message : 'Erreur serveur, réessaie' });
   }
-}).listen(PORT, () => {
-  console.log(`♟  Claude Chess sur le port ${PORT} · clé Claude : ${hasKey() ? 'oui' : 'NON'} · Stockfish : ${stockfish.available() ? stockfish.path : 'absent (moteur interne)'}`);
+});
+
+try {
+  await store.init();
+} catch (e) {
+  console.error('Base de données inaccessible :', e.message);
+  process.exit(1);
+}
+
+server.listen(PORT, () => {
+  console.log(`♟  Échecs Arena sur le port ${PORT} · base : ${store.kind} · clé Claude : ${hasKey() ? 'oui' : 'NON'} · Stockfish : ${stockfish.available() ? stockfish.path : 'absent (moteur interne)'}`);
 });

@@ -19,6 +19,7 @@ function snapshot(g) {
     id: g.id, kind: g.kind, white: g.white, black: g.black,
     level: g.level ? { id: g.level, name: LEVELS[g.level]?.name } : null,
     moves: g.moves, comment: g.comment || '', over: g.over, result: g.result, viewers: g.viewers.size,
+    tc: g.tc || null, clock: g.clock ? { ...g.clock, age: Date.now() - g.clockAt } : null,
   };
 }
 
@@ -52,6 +53,15 @@ export const watchOnline = {
   move: (g) => games.has('o-' + g.id) && upsert('o-' + g.id, { moves: g.chess.history.map((m) => m.uci) }),
   end: (g, winner, reason) => games.has('o-' + g.id) && upsert('o-' + g.id, { over: true, result: { winner, reason } }),
 };
+// ----- parties classées (appelé par ranked.js) -----
+const rname = (p) => `${p.username} (${p.rating})`;
+const rres = (r) => (r === '1-0' ? 'w' : r === '0-1' ? 'b' : null);
+export const watchRanked = {
+  start: (g, clock) => upsert('r-' + g.id, { kind: 'ranked', tc: g.tc, white: rname(g.players.w), black: rname(g.players.b), moves: [], clock, clockAt: Date.now() }),
+  move: (g, clock) => games.has('r-' + g.id) && upsert('r-' + g.id, { moves: g.chess.history.map((m) => m.uci), clock, clockAt: Date.now() }),
+  end: (g, result, reason, clock) => games.has('r-' + g.id) && upsert('r-' + g.id, { over: true, result: { winner: rres(result), reason }, clock, clockAt: Date.now() }),
+};
+
 export const viewersOf = (onlineGameId) => games.get('o-' + onlineGameId)?.viewers.size || 0;
 
 // Nettoyage des parties contre l'IA abandonnées
