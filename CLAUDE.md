@@ -13,7 +13,7 @@ Site de jeux de plateau en ligne (échecs, Puissance 4, Dames), en **français**
 ## Lancer et tester
 ```bash
 npm start                 # http://localhost:3000 (sans DATABASE_URL : comptes en mémoire)
-npm test                  # tests des règles (perft des échecs) + registre des jeux + Elo par jeu + Puissance 4 (règles et IA)
+npm test                  # tests des règles (perft des échecs) + registre des jeux + Elo par jeu + Puissance 4 et Dames (règles, perft, IA)
 DATABASE_URL=postgres://… npm start   # avec PostgreSQL
 ```
 - Sans `ANTHROPIC_API_KEY`, l'IA utilise des textes / un moteur de secours : le site marche quand même.
@@ -43,6 +43,7 @@ Un seul serveur HTTP Node (`index.js`), sans framework. Chaque module expose `ha
 | `watch.js` | Mode « Regarder » : registre de toutes les parties en cours, chacune avec son `game` (`o-…` en ligne, `r-…` classées, `a-…` contre l'IA), flux SSE pour les spectateurs, **chat de partie** (`postChat`, étiquettes `[BLANC]` `[NOIR]` `[SPECTATEUR]`). Les modes y publient via `watchOnline`, `watchRanked`, `/api/watch/report`. |
 | `games-ai.js` | IA des autres jeux : `POST /api/games/move { game, moves, level }` → `{ move, comment }`. Le calcul tourne dans des **workers** (`ai/worker.js`, 2 au maximum) pour ne pas bloquer le serveur. |
 | `ai/connect4.js` | IA du Puissance 4 : negamax alpha-bêta, approfondissement itératif limité en temps, table de transposition, parité des menaces. Niveaux 1-4 (Facile, Moyen, Fort, Expert ~1,5 s). |
+| `ai/draughts.js` | IA des Dames : negamax alpha-bêta, approfondissement itératif limité en temps, recherche prolongée tant qu'il y a des prises. Niveaux 1-4 (Expert ~3 s). |
 | `learn.js` | Mode « Apprendre » : coach (juge chaque coup, explique), indice, analyse de partie (évaluations par tranches + explications). Utilise sa propre instance Stockfish. |
 
 ### Navigateur (`public/`)
@@ -53,6 +54,8 @@ Un seul serveur HTTP Node (`index.js`), sans framework. Chaque module expose `ha
 | `games/index.js` | **Registre des jeux** (partagé) : `GAMES` (nom, couleurs, étiquettes du chat, cadences du classé, `ready`), `isGame(id)`, `createGame(id)`. Interface commune : `turn()`, `moves()`, `move(coup)` → texte ou `null`, `undo()`, `history` (textes), `result()`, `key()`, `canWin(c)` facultatif. Un jeu avec `ready: false` est refusé partout et affiché « bientôt ». **Mode Classé : échecs uniquement** (choix du propriétaire) : un jeu sans `timeControls` n'a pas de classé (`isRanked(id)`), l'onglet est caché (`.ranked-only`). « Apprendre » aussi est réservé aux échecs. |
 | `games/connect4.js` | Règles du Puissance 4 (7 × 6, Rouge = `'w'` commence, coup = colonne `'1'`…`'7'`, `result().line` = pions gagnants). |
 | `boards/connect4.js` | Affichage du Puissance 4 (grille, aperçu au survol, chute animée, liste des coups). Styles dans `games.css`. |
+| `games/draughts.js` | Règles des Dames internationales (cases 1-50, Blancs = `'w'` en bas commencent, prise obligatoire + majoritaire, coup turc, dames volantes, nulles : triple répétition et 25 coups). Coups en notation officielle `32-28` / `28x19` (chemin complet seulement si ambigu). `perft` vérifié. |
+| `boards/draughts.js` | Affichage des Dames : damier, halo des pièces obligées de prendre, choix de la rafle puis aperçu + barre « Valider » (`#drConfirm`), numéros des cases (`#nums`). |
 | `games/chess.js` | Adaptateur des échecs vers l'interface commune (coups en UCI), sans toucher à `chess.js`. |
 | `pieces.js` | Pièces d'échecs dessinées en SVG. |
 | `app.js` | Toute la logique de l'interface (gros fichier). Jeu choisi : `G.current` (menu, `localStorage` `arena-game`, `setGame` / `selectGame`) ; `S.kind` = jeu de la partie affichée ; `BOARDS[jeu]` = dessin du plateau, liste des coups, matériel. États globaux : `S` (partie affichée, mode), `O` (en ligne), `R` (compte + classé), `W` (regarder), `L` (apprendre), `C` (chat). `setMode(m)` change de mode (classes `online-mode`, `ranked-mode`, `learn-mode`, `watch-mode` sur `<body>`). `render()` dessine l'échiquier et les joueurs. |

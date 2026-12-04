@@ -12,6 +12,7 @@
 // Un jeu sans `timeControls` n'a pas de mode Classé (seuls les échecs en ont un).
 import { ChessGame } from './chess.js';
 import { Connect4 } from './connect4.js';
+import { Draughts } from './draughts.js';
 
 export const GAMES = {
   chess: {
@@ -35,7 +36,7 @@ export const GAMES = {
     colors: { w: 'Rouge', b: 'Jaune' }, side: { w: 'les Rouges', b: 'les Jaunes' }, tags: { w: 'ROUGE', b: 'JAUNE' },
   },
   draughts: {
-    id: 'draughts', name: 'Dames', icon: '⛀', ready: false, Game: null,
+    id: 'draughts', name: 'Dames', icon: '⛀', ready: true, Game: Draughts,
     levels: [{ id: 1, name: 'Facile' }, { id: 2, name: 'Moyen' }, { id: 3, name: 'Fort' }, { id: 4, name: 'Expert' }], defaultLevel: 2,
     colors: { w: 'Blancs', b: 'Noirs' }, side: { w: 'les Blancs', b: 'les Noirs' }, tags: { w: 'BLANC', b: 'NOIR' },
   },

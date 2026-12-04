@@ -2,6 +2,7 @@ import { Chess, colorOf, sqIndex } from '/chess.js';
 import { pieceSrc } from '/pieces.js';
 import { GAMES, isGame, isRanked, createGame } from '/games/index.js';
 import * as C4 from '/boards/connect4.js';
+import * as DR from '/boards/draughts.js';
 
 const GLYPH = { k: '♚', q: '♛', r: '♜', b: '♝', n: '♞', p: '♟' };
 const PIECE_URL = pieceSrc;
@@ -65,7 +66,36 @@ const BOARDS = {
     notation: () => C4.notation(S.game),
     label: C4.moveLabel,
   },
+  draughts: {
+    draw: () => { DR.draw(boardEl, S.game, { canPlay: canPlay(), color: S.color, flipped: S.flipped, numbers: drNumbers() }); renderDrConfirm(); },
+    moves: () => { const ol = $('moves'); ol.innerHTML = DR.movesHTML(S.game); ol.scrollTop = ol.scrollHeight; },
+    material: () => {
+      const cap = DR.captured(S.game), me = S.mode === 'watch' ? ((S.color === 'w') !== S.flipped ? 'w' : 'b') : S.color, opp = me === 'w' ? 'b' : 'w';
+      const html = (c) => (cap[c] ? `<span class="dr-cap">${DR.pieceSVG(c === 'w' ? -1 : 1)}<b>× ${cap[c]}</b></span>` : '');
+      $('botMat').innerHTML = html(me); $('topMat').innerHTML = html(opp);
+    },
+    tap: (e) => {
+      const el = e.target.closest?.('[data-sq]') || document.elementFromPoint(e.clientX, e.clientY)?.closest('[data-sq]');
+      const r = DR.tap(el ? +el.dataset.sq : null, S.game, S.color);
+      if (r.play) return playMove(r.play);
+      if (r.hint) toast(r.hint);
+      render();
+    },
+    notation: () => DR.notation(S.game),
+    label: DR.moveLabel,
+  },
 };
+// Numéros des cases des Dames (affichés par défaut, mémorisé)
+const drNumbers = () => { try { return localStorage.getItem('dames-numeros') !== '0'; } catch { return true; } };
+$('nums').onclick = () => { try { localStorage.setItem('dames-numeros', drNumbers() ? '0' : '1'); } catch {} render(); };
+// Barre « Valider la prise » : montre la rafle choisie avant de la jouer
+function renderDrConfirm() {
+  const m = S.kind === 'draughts' && canPlay() ? DR.D.pending : null;
+  $('drConfirm').classList.toggle('hidden', !m);
+  if (m) $('drConfirmText').innerHTML = `<b>${m.path.map((x) => x + 1).join('×')}</b> · ${m.caps.length} pièce${m.caps.length > 1 ? 's' : ''} prise${m.caps.length > 1 ? 's' : ''}`;
+}
+$('drOk').onclick = () => { const m = DR.D.pending; DR.reset(); if (m) playMove(m); else render(); };
+$('drCancel').onclick = () => { DR.reset(); render(); };
 const board = (kind = S.kind) => BOARDS[kind] || BOARDS.chess;
 
 function drawChessBoard() {
@@ -98,6 +128,7 @@ function drawChessBoard() {
 }
 
 function render() {
+  if (DR.D.sel != null && (S.kind !== 'draughts' || !canPlay() || DR.D.game !== S.game || S.game.history.length !== DR.D.ply)) DR.reset();
   const g = S.game;
   const B = board();
   document.body.dataset.kind = S.kind;

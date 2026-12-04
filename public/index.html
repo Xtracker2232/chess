@@ -55,7 +55,12 @@
         <div id="topClock" class="clock hidden"></div>
       </div>
 
-      <div class="board-frame"><div id="board" class="board" aria-label="Échiquier"></div></div>
+      <div class="board-frame"><div id="board" class="board" aria-label="Plateau de jeu"></div></div>
+      <div id="drConfirm" class="dr-confirm hidden" role="group" aria-label="Valider la prise">
+        <span id="drConfirmText"></span>
+        <button id="drCancel" class="ghost-btn">Annuler</button>
+        <button id="drOk" class="primary">Valider</button>
+      </div>
 
       <div class="player">
         <div class="avatar you" id="botAvatar">V</div>
@@ -243,6 +248,7 @@
           <div class="lbl">Coups</div>
           <div class="tools">
             <button id="undo" class="icon ai-only play-only" title="Annuler"><svg viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg></button>
+            <button id="nums" class="icon dr-only" title="Numéros des cases"><svg viewBox="0 0 24 24"><path d="M4 9h16M4 15h16M10 3 8 21M16 3l-2 18"/></svg></button>
             <button id="flip" class="icon" title="Retourner"><svg viewBox="0 0 24 24"><path d="m17 3 4 4-4 4"/><path d="M3 7h18"/><path d="m7 21-4-4 4-4"/><path d="M21 17H3"/></svg></button>
             <button id="copyPgn" class="icon" title="Copier PGN"><svg viewBox="0 0 24 24"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg></button>
             <button id="resign" class="icon danger play-only" title="Abandonner"><svg viewBox="0 0 24 24"><path d="M4 22V4"/><path d="M4 4h13l-2 4 2 4H4"/></svg></button>

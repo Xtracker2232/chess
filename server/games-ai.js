@@ -56,6 +56,7 @@ const think = (game, moves, level) => new Promise((resolve, reject) => {
 // Petites phrases de l'IA (taquine, sans jamais dire son nom)
 const QUIPS = {
   connect4: ['Je vois quatre coups plus loin… au moins.', 'Le centre, c’est la base.', 'Attention à la diagonale !', 'Tu es sûr de ton coup ?', 'Hmm, intéressant…', 'Je t’ai à l’œil.'],
+  draughts: ['La prise est obligatoire, ne l’oublie pas…', 'Mes dames sont prêtes.', 'Attention à la rafle !', 'Tu tiens bien ton centre ?', 'Hmm, intéressant…', 'Je compte les pièces, moi.'],
 };
 const fail = (status, error) => Object.assign(new Error(error), { status });
 
