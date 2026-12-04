@@ -11,6 +11,7 @@ const boardEl = $('board');
 const S = { mode: 'ai', game: new Chess(), color: 'w', colorPick: 'w', level: 2, flipped: false, selected: null, busy: false, gid: 0, over: false, levels: [], glyph: false };
 // état du mode en ligne
 const W = { id: null, es: null, list: [], snap: null, snapAt: 0, timer: null };
+const C = { key: null, msgs: [] }; // discussion de la partie affichée
 const R = { user: null, es: null, tcs: null, tc: (() => { try { return localStorage.getItem('rk-tc') || '3+2'; } catch { return '3+2'; } })(), queue: null, game: null, clock: null, clockAt: 0, oppOnline: true, board: [], history: [] };
 const O = { token: null, me: null, es: null, players: [], incoming: [], sent: new Set(), game: null, lastOpp: null, oppAway: false, viewers: 0 };
 const esc = (t) => String(t ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -380,6 +381,7 @@ function setMode(m) {
   }
   renderLobby();
   renderRanked();
+  renderChat();
 }
 document.querySelectorAll('#tabs button').forEach((b) => (b.onclick = () => setMode(b.dataset.mode)));
 
@@ -419,6 +421,7 @@ function connect() {
   on('challenge-cancel', (c) => { O.incoming = O.incoming.filter((x) => x.from !== c.from); renderLobby(); });
   on('declined', (d) => { if (O.sent.delete(d.by)) toast(`${d.name} a refusé`); renderLobby(); });
   on('start', (g) => { startGame(g); setMode('online'); });
+  on('chat', (d) => chatAdd('o-' + d.gameId, d));
   on('viewers', (d) => { if (O.game?.gameId === d.gameId) { O.viewers = d.count; render(); } });
   on('move', (d) => { if (O.game?.gameId === d.gameId) syncMoves(d.moves); });
   on('opp-status', (d) => { O.oppAway = d.away; $('oppAway').classList.toggle('hidden', !d.away); render(); });
@@ -447,6 +450,7 @@ function resetOnline(msg) {
 function startGame(g, resume = false) {
   O.game = { gameId: g.gameId, opp: g.opp };
   O.lastOpp = g.opp; O.oppAway = false; O.viewers = g.viewers || 0;
+  chatReset('o-' + g.gameId, g.chat);
   $('oppAway').classList.add('hidden');
   S.gid++;
   S.game = new Chess();
@@ -572,7 +576,7 @@ $('publicAi').onchange = (e) => {
 const kindLabel = (g) => (g.kind === 'ranked' ? `Classé · ${g.tc}` : g.kind === 'online' ? 'En ligne' : g.level?.name ? `Contre l'IA · ${g.level.name}` : "Contre l'IA");
 function resultText(g, res = g?.result) {
   if (!g || !res) return 'Partie terminée.';
-  if (!res.winner) return `Nulle (${res.reason}).`;
+  if (!res.winner) return /^partie annulée/.test(res.reason) ? 'Partie annulée, aucun point en jeu.' : `Nulle (${res.reason}).`;
   return `${res.winner === 'w' ? g.white : g.black} gagne par ${res.reason}.`;
 }
 
@@ -613,6 +617,7 @@ function renderWatch() {
 function watchGame(id) {
   stopWatching();
   W.id = id; W.snap = null;
+  chatReset(id);
   S.gid++; S.game = new Chess(); S.over = false; S.selected = null; S.flipped = false; S.color = 'w';
   say('Connexion à la partie…');
   render(); renderWatch();
@@ -637,6 +642,8 @@ function watchGame(id) {
     }
     render(); renderWatch();
   });
+  es.addEventListener('chat-history', (e) => { if (W.es === es) chatReset(id, JSON.parse(e.data).messages); });
+  es.addEventListener('chat', (e) => { if (W.es === es) chatAdd(id, JSON.parse(e.data)); });
   es.addEventListener('gone', () => {
     if (W.es !== es) return;
     es.close(); W.es = null;
@@ -654,6 +661,55 @@ $('gameList').onclick = (e) => { const b = e.target.closest('[data-watch]'); if 
 $('watchBack').onclick = () => { stopWatching(); S.game = new Chess(); S.over = false; say('Choisis une partie à regarder.'); render(); refreshGames(); renderWatch(); };
 $('watchLink').onclick = async () => {
   try { await navigator.clipboard.writeText(`${location.origin}/?regarder=${encodeURIComponent(W.id)}`); toast('Lien copié ✓'); } catch { toast('Copie impossible'); }
+};
+
+// ---------- discussion de partie ----------
+const TAG_CLASS = { BLANC: 'w', NOIR: 'b', SPECTATEUR: 's' };
+function chatReset(key, msgs = []) { C.key = key; C.msgs = [...(msgs || [])]; renderChat(); }
+function chatAdd(key, msg) {
+  if (key !== C.key) return;
+  C.msgs.push(msg);
+  if (C.msgs.length > 100) C.msgs.shift();
+  renderChat();
+  if (msg.tag !== 'SPECTATEUR' && chatContext() !== 'watch' && document.hidden) navigator.vibrate?.(30);
+}
+function chatContext() {
+  if (!C.key) return null;
+  if (S.mode === 'ranked' && C.key.startsWith('r-')) return 'ranked';
+  if (S.mode === 'online' && C.key.startsWith('o-')) return 'online';
+  if (S.mode === 'watch' && W.id && C.key === W.id) return 'watch';
+  return null;
+}
+function renderChat() {
+  const ctx = chatContext();
+  $('chatCard').classList.toggle('hidden', !ctx);
+  if (!ctx) return;
+  const myTag = ctx === 'watch' ? 'SPECTATEUR' : S.color === 'w' ? 'BLANC' : 'NOIR';
+  $('chatWho').textContent = `· tu écris en [${myTag}]`;
+  const list = $('chatList');
+  const atBottom = list.scrollHeight - list.scrollTop - list.clientHeight < 40;
+  list.innerHTML = C.msgs.length
+    ? C.msgs.map((m) => `<li class="t-${TAG_CLASS[m.tag] || 's'}"><span class="ctag">[${esc(m.tag)}]</span> <b>${esc(m.name)}</b> <span class="ctext">${esc(m.text)}</span></li>`).join('')
+    : `<li class="empty">Aucun message pour l'instant.</li>`;
+  if (atBottom || C.msgs.length <= 1) list.scrollTop = list.scrollHeight;
+}
+$('chatForm').onsubmit = async (e) => {
+  e.preventDefault();
+  const input = $('chatInput');
+  const text = input.value.trim();
+  const ctx = chatContext();
+  if (!text || !ctx) return;
+  input.disabled = true;
+  try {
+    if (ctx === 'ranked') await rkApi('chat', { text });
+    else if (ctx === 'online') await api('chat', { text });
+    else {
+      const r = await fetch('/api/watch/chat', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id: W.id, text, token: O.token }) });
+      if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'Erreur');
+    }
+    input.value = '';
+  } catch (err) { toast(err.message); }
+  finally { input.disabled = false; input.focus(); }
 };
 
 // ---------- pendule ----------
@@ -804,6 +860,7 @@ function connectRanked() {
     R.game.drawOffer = d.drawOffer;
     renderRanked();
   });
+  on('chat', (d) => chatAdd('r-' + d.gameId, d));
   on('opp-status', (d) => { R.oppOnline = d.online; $('rkOppAway').classList.toggle('hidden', d.online); render(); });
   on('end', finishRanked);
   on('logged-out', () => setUser(null));
@@ -812,6 +869,7 @@ function connectRanked() {
 function startRanked(g, resume = false) {
   R.game = { gameId: g.gameId, tc: g.tc, color: g.color, me: g.me, opp: g.opp, drawOffer: g.drawOffer };
   R.queue = null; R.clock = g.clock; R.clockAt = Date.now(); R.oppOnline = g.opp.online !== false;
+  chatReset('r-' + g.gameId, g.chat);
   S.gid++;
   S.game = new Chess();
   for (const u of g.moves) S.game.move(u);
@@ -861,6 +919,7 @@ async function rkQueue() {
   if (!R.user) return openAuth('login');
   const tc = R.tc;
   R.queue = { tc, since: Date.now() };
+  chatReset(null);
   S.game = new Chess(); S.over = false; S.color = 'w'; R.clock = null;
   say(`Recherche d'un adversaire en ${tc}…`);
   render(); renderRanked();

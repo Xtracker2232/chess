@@ -3,7 +3,7 @@ import { randomBytes } from 'node:crypto';
 import { Chess } from '../public/chess.js';
 import { store } from './db.js';
 import { requireUser, currentUser } from './auth.js';
-import { watchRanked } from './watch.js';
+import { watchRanked, onChat, postChat, chatHistory, chatOpen } from './watch.js';
 
 export const TIME_CONTROLS = {
   '1+0': { base: 60_000, inc: 0, name: 'Bullet' },
@@ -21,6 +21,8 @@ const conns = new Map(); // userId -> Set<res>
 const queue = new Map(); // userId -> { user, tc, since }
 const games = new Map(); // gameId -> partie
 const userGame = new Map(); // userId -> gameId
+const lastGame = new Map(); // userId -> { id, color } dernière partie (discussion d'après-partie)
+const ended = new Map(); // gameId -> joueurs d'une partie finie
 
 const rid = () => randomBytes(8).toString('base64url');
 const fail = (status, error) => Object.assign(new Error(error), { status });
@@ -49,7 +51,7 @@ function view(g, userId) {
   return {
     gameId: g.id, tc: g.tc, color,
     me: g.players[color], opp: { ...g.players[other(color)], online: online(g.players[other(color)].id) },
-    moves: g.chess.history.map((m) => m.uci), clock: clockView(g), drawOffer: g.drawOffer,
+    moves: g.chess.history.map((m) => m.uci), clock: clockView(g), drawOffer: g.drawOffer, chat: chatHistory('r-' + g.id),
   };
 }
 
@@ -107,7 +109,9 @@ async function endGame(g, result, reason, aborted = false) {
   if (g.over) return;
   g.over = true;
   clearTimeout(g.timer);
-  for (const c of ['w', 'b']) userGame.delete(g.players[c].id);
+  for (const c of ['w', 'b']) { userGame.delete(g.players[c].id); lastGame.set(g.players[c].id, { id: g.id, color: c }); }
+  ended.set(g.id, g.players);
+  setTimeout(() => ended.delete(g.id), 120_000).unref();
   games.delete(g.id);
   let ratings = null;
   if (!aborted) {
@@ -195,6 +199,15 @@ export async function handleRanked(req, res, url, readBody, send) {
   }
   if (action === 'cancel') { queue.delete(u.id); send(res, 200, { ok: true }); return true; }
 
+  if (action === 'chat') {
+    const cur = games.get(userGame.get(u.id));
+    const ref = cur ? { id: cur.id, color: cur.players.w.id === u.id ? 'w' : 'b' } : lastGame.get(u.id);
+    if (!ref || !chatOpen('r-' + ref.id)) throw fail(409, 'Aucune partie en cours');
+    postChat('r-' + ref.id, ref.color === 'w' ? 'BLANC' : 'NOIR', u.username, body.text, 'u' + u.id);
+    send(res, 200, { ok: true });
+    return true;
+  }
+
   const g = games.get(userGame.get(u.id));
   if (!g) throw fail(409, 'Aucune partie classée en cours');
   const color = g.players.w.id === u.id ? 'w' : 'b';
@@ -247,5 +260,10 @@ export async function handleRanked(req, res, url, readBody, send) {
   send(res, 404, { error: 'Action inconnue' });
   return true;
 }
+
+onChat('ranked', (gameId, msg) => {
+  const pl = games.get(gameId)?.players || ended.get(gameId);
+  if (pl) for (const c of ['w', 'b']) emit(pl[c].id, 'chat', { gameId, ...msg });
+});
 
 export const rankedStats = () => ({ playing: games.size * 2, queued: queue.size });

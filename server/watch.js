@@ -3,6 +3,10 @@
 import { randomBytes } from 'node:crypto';
 import { Chess } from '../public/chess.js';
 import { LEVELS } from './ai.js';
+import { currentUser } from './auth.js';
+
+let onlineName = () => null; // fourni par online.js (pseudo d'un joueur en ligne d'après son jeton)
+export const setOnlineNameResolver = (fn) => { onlineName = fn; };
 
 const games = new Map(); // id -> { id, kind, white, black, level, moves, comment, over, result, updatedAt, viewers:Set<res>, secret? }
 const KEEP_FINISHED_MS = 90_000; // une partie terminée reste visible 1 min 30
@@ -34,6 +38,7 @@ function scheduleRemoval(g) {
     push(g, 'gone', { id: g.id });
     for (const res of g.viewers) try { res.end(); } catch {}
     games.delete(g.id);
+    chats.delete(g.id);
   }, KEEP_FINISHED_MS);
   g.removeTimer.unref?.();
 }
@@ -75,6 +80,33 @@ setInterval(() => { for (const g of games.values()) for (const res of g.viewers)
 
 const fail = (status, error) => Object.assign(new Error(error), { status });
 
+// ----- discussion de partie -----
+const chats = new Map(); // watchId -> [{ tag, name, text, at }]
+const chatHooks = {}; // 'online' | 'ranked' -> fn(gameId, msg) pour prévenir les joueurs
+const lastPost = new Map(); // anti-spam : clé expéditeur -> date du dernier message
+export const onChat = (kind, fn) => { chatHooks[kind] = fn; };
+export const chatHistory = (wid) => chats.get(wid) || [];
+export const chatOpen = (wid) => games.has(wid);
+
+export function postChat(wid, tag, name, text, senderKey) {
+  if (!games.has(wid)) throw fail(404, 'Cette partie est terminée');
+  const clean = String(text || '').replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 200);
+  if (!clean) throw fail(400, 'Message vide');
+  const now = Date.now();
+  if (now - (lastPost.get(senderKey) || 0) < 700) throw fail(429, 'Doucement, un message à la fois');
+  lastPost.set(senderKey, now);
+  const msg = { tag, name: String(name).slice(0, 30), text: clean, at: now };
+  const list = chats.get(wid) || [];
+  list.push(msg);
+  if (list.length > 60) list.shift();
+  chats.set(wid, list);
+  push(games.get(wid), 'chat', { id: wid, ...msg });
+  const kind = wid[0] === 'o' ? 'online' : wid[0] === 'r' ? 'ranked' : null;
+  if (kind) chatHooks[kind]?.(wid.slice(2), msg);
+  return msg;
+}
+setInterval(() => { const t = Date.now() - 60_000; for (const [k, v] of lastPost) if (v < t) lastPost.delete(k); }, 60_000).unref();
+
 export async function handleWatch(req, res, url, readBody, send) {
   const path = url.pathname;
   if (!path.startsWith('/api/watch/')) return false;
@@ -83,7 +115,7 @@ export async function handleWatch(req, res, url, readBody, send) {
   // Liste des parties
   if (action === 'games' && req.method === 'GET') {
     const list = [...games.values()]
-      .filter((g) => g.moves.length > 0 || g.kind === 'online')
+      .filter((g) => g.moves.length > 0 || g.kind !== 'ai')
       .sort((a, b) => (a.over - b.over) || (b.viewers.size - a.viewers.size) || (b.updatedAt - a.updatedAt))
       .slice(0, 60)
       .map((g) => { const s = snapshot(g); delete s.comment; s.moveCount = s.moves.length; s.lastMove = s.moves.at(-1) || null; delete s.moves; return s; });
@@ -97,6 +129,7 @@ export async function handleWatch(req, res, url, readBody, send) {
     res.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-cache, no-transform', connection: 'keep-alive', 'x-accel-buffering': 'no' });
     if (!g) { res.write('retry: 3600000\n'); res.end('event: gone\ndata: {}\n\n'); return true; }
     g.viewers.add(res);
+    res.write(`event: chat-history\ndata: ${JSON.stringify({ id: g.id, messages: chatHistory(g.id) })}\n\n`);
     push(g); // tout le monde reçoit le nouveau nombre de spectateurs
     if (g.kind === 'online') onViewers(g.id.slice(2), g.viewers.size);
     req.on('close', () => {
@@ -104,6 +137,18 @@ export async function handleWatch(req, res, url, readBody, send) {
       push(g);
       if (g.kind === 'online') onViewers(g.id.slice(2), g.viewers.size);
     });
+    return true;
+  }
+
+  // Message d'un spectateur
+  if (action === 'chat' && req.method === 'POST') {
+    const b = await readBody(req);
+    const id = String(b.id || '');
+    const user = await currentUser(req).catch(() => null);
+    const name = user?.username || onlineName(String(b.token || '')) || 'Invité';
+    const ip = (req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
+    postChat(id, 'SPECTATEUR', name, b.text, user ? 'u' + user.id : 'ip' + ip);
+    send(res, 200, { ok: true });
     return true;
   }
 

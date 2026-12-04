@@ -2,11 +2,12 @@
 // Tout est effacé au redémarrage du serveur. Communication : Server-Sent Events + POST.
 import { randomBytes } from 'node:crypto';
 import { Chess } from '../public/chess.js';
-import { watchOnline, viewersOf, setViewersListener } from './watch.js';
+import { watchOnline, viewersOf, setViewersListener, onChat, postChat, chatHistory, chatOpen, setOnlineNameResolver } from './watch.js';
 
 const players = new Map(); // id -> joueur
 const byToken = new Map(); // token -> joueur
 const games = new Map(); // id -> partie
+const ended = new Map(); // id -> joueurs d'une partie finie (pour la discussion d'après-partie)
 const GRACE_MS = 25_000; // délai avant de considérer un joueur déconnecté comme parti
 const NAME_RE = /^[\p{L}\p{N}_\-. ]{2,16}$/u;
 
@@ -27,13 +28,16 @@ function broadcastPlayers() { // regroupe les mises à jour rapprochées
 function gameView(g, p) {
   const color = g.white === p.id ? 'w' : 'b';
   const opp = players.get(color === 'w' ? g.black : g.white);
-  return { gameId: g.id, color, opp: { id: opp?.id, name: opp?.name || '?' }, moves: g.chess.history.map((m) => m.uci), viewers: viewersOf(g.id) };
+  return { gameId: g.id, color, opp: { id: opp?.id, name: opp?.name || '?' }, moves: g.chess.history.map((m) => m.uci), viewers: viewersOf(g.id), chat: chatHistory('o-' + g.id) };
 }
 
 function endGame(g, winner, reason) {
   if (g.over) return;
   g.over = true;
   watchOnline.end(g, winner, reason);
+  ended.set(g.id, { white: g.white, black: g.black });
+  setTimeout(() => ended.delete(g.id), 120_000).unref();
+  for (const id of [g.white, g.black]) { const p = players.get(id); if (p) p.lastGame = { id: g.id, color: id === g.white ? 'w' : 'b' }; }
   for (const id of [g.white, g.black]) {
     const p = players.get(id);
     if (p) { p.gameId = null; emit(p, 'end', { gameId: g.id, winner, reason }); }
@@ -110,6 +114,15 @@ export async function handleOnline(req, res, url, readBody, send) {
 
   const p = auth(body);
 
+  if (action === 'chat') {
+    const cur = p.gameId && games.get(p.gameId);
+    const ref = cur ? { id: cur.id, color: cur.white === p.id ? 'w' : 'b' } : p.lastGame;
+    if (!ref || !chatOpen('o-' + ref.id)) throw fail(409, 'Aucune partie en cours');
+    postChat('o-' + ref.id, ref.color === 'w' ? 'BLANC' : 'NOIR', p.name, body.text, 'o' + p.id);
+    send(res, 200, { ok: true });
+    return true;
+  }
+
   if (action === 'leave') { removePlayer(p, 'abandon'); send(res, 200, { ok: true }); return true; }
 
   if (action === 'challenge') {
@@ -180,5 +193,11 @@ setViewersListener((gameId, count) => {
   const g = games.get(gameId);
   if (g) for (const id of [g.white, g.black]) emit(players.get(id), 'viewers', { gameId, count });
 });
+
+onChat('online', (gameId, msg) => {
+  const g = games.get(gameId) || ended.get(gameId);
+  if (g) for (const id of [g.white, g.black]) emit(players.get(id), 'chat', { gameId, ...msg });
+});
+setOnlineNameResolver((token) => byToken.get(token)?.name || null);
 
 export const onlineCount = () => players.size;
