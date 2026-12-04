@@ -1,7 +1,7 @@
 // Mode spectateur : liste des parties en cours (en ligne et contre l'IA) et diffusion en direct (SSE).
 // Tout est en mémoire, comme le mode en ligne.
 import { randomBytes } from 'node:crypto';
-import { createGame, isGame, DEFAULT_GAME } from '../public/games/index.js';
+import { GAMES, createGame, isGame, DEFAULT_GAME } from '../public/games/index.js';
 import { LEVELS } from './ai.js';
 import { currentUser } from './auth.js';
 
@@ -80,7 +80,7 @@ setInterval(() => { for (const g of games.values()) for (const res of g.viewers)
 
 const fail = (status, error) => Object.assign(new Error(error), { status });
 // Niveaux de l'IA de chaque jeu (pour l'étiquette « IA · niveau »)
-const aiLevels = (game) => (game === 'chess' ? LEVELS : {});
+const aiLevels = (game) => (game === 'chess' ? LEVELS : Object.fromEntries((GAMES[game].levels || []).map((l) => [l.id, l])));
 
 // ----- discussion de partie -----
 const chats = new Map(); // watchId -> [{ tag, name, text, at }]

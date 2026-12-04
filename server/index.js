@@ -9,6 +9,7 @@ import { handleWatch } from './watch.js';
 import { handleAuth } from './auth.js';
 import { handleRanked } from './ranked.js';
 import { handleLearn } from './learn.js';
+import { handleGamesAI } from './games-ai.js';
 import { store } from './db.js';
 
 const PUBLIC = fileURLToPath(new URL('../public/', import.meta.url));
@@ -38,6 +39,7 @@ const server = http.createServer(async (req, res) => {
     if (await handleAuth(req, res, url, readBody, send)) return;
     if (await handleRanked(req, res, url, readBody, send)) return;
     if (await handleLearn(req, res, url, readBody, send)) return;
+    if (await handleGamesAI(req, res, url, readBody, send)) return;
     if (url.pathname === '/api/levels') {
       return send(res, 200, Object.entries(LEVELS).map(([id, l]) => ({ id: +id, name: l.name, desc: l.desc })));
     }

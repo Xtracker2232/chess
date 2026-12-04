@@ -1,6 +1,7 @@
 import { Chess, colorOf, sqIndex } from '/chess.js';
 import { pieceSrc } from '/pieces.js';
-import { GAMES, isGame } from '/games/index.js';
+import { GAMES, isGame, isRanked, createGame } from '/games/index.js';
+import * as C4 from '/boards/connect4.js';
 
 const GLYPH = { k: '♚', q: '♛', r: '♜', b: '♝', n: '♞', p: '♟' };
 const PIECE_URL = pieceSrc;
@@ -17,9 +18,16 @@ const W = { id: null, es: null, list: [], snap: null, snapAt: 0, timer: null };
 const L = { sub: 'coach', level: 2, colorPick: 'w', coach: false, coachMoves: null, coachColor: 'w', marks: {}, feedback: null, hint: null, lastGame: null, review: null, rgid: 0 };
 const C = { key: null, msgs: [] }; // discussion de la partie affichée
 const tcKey = (game) => (game === 'chess' ? 'rk-tc' : 'rk-tc-' + game); // cadence préférée, par jeu
-const loadTc = (game) => { try { return localStorage.getItem(tcKey(game)) || GAMES[game].defaultTc; } catch { return GAMES[game].defaultTc; } };
+const loadTc = (game) => { try { return localStorage.getItem(tcKey(game)) || GAMES[game].defaultTc || ''; } catch { return GAMES[game].defaultTc || ''; } };
 const R = { user: null, ratings: {}, es: null, tcs: null, tc: loadTc(G.current), queue: null, game: null, clock: null, clockAt: 0, oppOnline: true, board: [], history: [] };
 const O = { token: null, me: null, es: null, players: [], incoming: [], sent: new Set(), game: null, lastOpp: null, oppAway: false, viewers: 0 };
+// ---------- partie affichée, quel que soit le jeu ----------
+const newPos = (kind = S.kind) => (kind === 'chess' ? new Chess() : createGame(kind));
+const movesOf = (g = S.game) => (g instanceof Chess ? g.history.map((m) => m.uci) : [...g.history]);
+const posFrom = (moves, kind = S.kind) => { const g = newPos(kind); for (const u of moves) if (!g.move(u)) break; return g; };
+const sameMoves = (moves) => { const cur = movesOf(); return cur.length === moves.length && cur.every((u, i) => u === moves[i]); };
+const sideName = (c, kind = S.kind) => GAMES[kind].side[c]; // « les Blancs », « les Rouges »…
+const aiLevels = (kind = S.kind) => (kind === 'chess' ? S.levels : GAMES[kind].levels);
 const esc = (t) => String(t ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const initial = (n) => (String(n || '?').trim()[0] || '?').toUpperCase();
 
@@ -32,8 +40,9 @@ function pieceHTML(p, extra = '') {
 }
 
 // ---------- sauvegarde locale ----------
-const save = () => { if (S.mode !== 'ai') return; try { localStorage.setItem('claude-chess', JSON.stringify({ moves: S.game.history.map((m) => m.uci), color: S.color, level: S.level, over: S.over, wid: S.wid, wsecret: S.wsecret })); } catch {} };
-const load = () => { try { return JSON.parse(localStorage.getItem('claude-chess')); } catch { return null; } };
+const saveKey = () => (S.kind === 'chess' ? 'claude-chess' : 'arena-ai-' + S.kind); // partie contre l'IA, une par jeu
+const save = () => { if (S.mode !== 'ai') return; try { localStorage.setItem(saveKey(), JSON.stringify({ moves: movesOf(), color: S.color, level: S.level, over: S.over, wid: S.wid, wsecret: S.wsecret })); } catch {} };
+const load = () => { try { return JSON.parse(localStorage.getItem(saveKey())); } catch { return null; } };
 
 function toast(text) {
   const t = $('toast');
@@ -47,9 +56,20 @@ function toast(text) {
 // Dessin du plateau, liste des coups et matériel : une entrée par jeu
 const BOARDS = {
   chess: { draw: drawChessBoard, moves: renderMoves, material: renderMaterial },
+  connect4: {
+    draw: () => C4.draw(boardEl, S.game, { canPlay: canPlay() }),
+    moves: () => { const ol = $('moves'); ol.innerHTML = C4.movesHTML(S.game); ol.scrollTop = ol.scrollHeight; },
+    material: () => { $('botMat').innerHTML = ''; $('topMat').innerHTML = ''; },
+    tap: (e) => { const c = C4.columnAt(e); if (c >= 0) playMove(String(c + 1)); },
+    hover: (e) => C4.preview(boardEl, S.game, canPlay() ? C4.columnAt(e) : -1, S.color),
+    notation: () => C4.notation(S.game),
+    label: C4.moveLabel,
+  },
 };
+const board = (kind = S.kind) => BOARDS[kind] || BOARDS.chess;
 
 function drawChessBoard() {
+  boardEl.className = 'board';
   const g = S.game;
   const bottomWhite = (S.color === 'w') !== S.flipped;
   const last = g.history[g.history.length - 1];
@@ -79,7 +99,8 @@ function drawChessBoard() {
 
 function render() {
   const g = S.game;
-  const B = BOARDS[S.kind] || BOARDS.chess;
+  const B = board();
+  document.body.dataset.kind = S.kind;
   B.draw();
   B.moves();
   B.material();
@@ -92,10 +113,10 @@ function render() {
   $('thinking').classList.toggle('hidden', !(S.busy || waitingOpp));
   $('undo').disabled = S.busy || g.history.length === 0;
   $('resign').disabled = S.over || (online ? !O.game : ranked ? !R.game : g.history.length === 0);
-  if (S.mode === 'watch') $('status').textContent = !W.snap ? '' : S.over ? 'Terminé' : `Trait aux ${g.turn() === 'w' ? 'Blancs' : 'Noirs'}`;
+  if (S.mode === 'watch') $('status').textContent = !W.snap ? '' : S.over ? 'Terminé' : `Trait aux ${sideName(g.turn()).slice(4)}`;
   else if (S.mode === 'learn' && L.sub === 'review') $('status').textContent = '';
   else if (ranked && !R.game) $('status').textContent = S.over ? 'Terminé' : '';
-  else $('status').textContent = S.over ? 'Terminé' : g.inCheck() && g.turn() === S.color ? 'Échec !' : g.turn() === S.color && !S.busy ? 'À toi' : '';
+  else $('status').textContent = S.over ? 'Terminé' : S.kind === 'chess' && g.inCheck() && g.turn() === S.color ? 'Échec !' : g.turn() === S.color && !S.busy ? 'À toi' : '';
   if (S.mode === 'learn') {
     const bw = (S.color === 'w') !== S.flipped;
     let top, bot;
@@ -126,7 +147,7 @@ function render() {
     $('topName').textContent = top; $('topAvatar').textContent = av(top);
     $('botName').textContent = bot; $('botAvatar').textContent = av(bot);
   } else {
-    $('topName').textContent = `IA · ${S.levels.find((l) => l.id === S.level)?.name || ''}`;
+    $('topName').textContent = `IA · ${aiLevels().find((l) => l.id === S.level)?.name || ''}`;
     $('topAvatar').textContent = 'IA';
     $('botName').textContent = 'Vous';
     $('botAvatar').textContent = 'V';
@@ -195,9 +216,10 @@ function finish(res) {
   const oppName = online ? (O.game?.opp?.name || O.lastOpp?.name || "L'adversaire") : "L'IA";
   if (res.resign) { title = 'Abandon'; text = "L'IA gagne. Revanche ?"; }
   else if (!res.winner) { title = 'Nulle'; text = `Par ${res.reason}.`; }
-  else if (res.winner === S.color) { title = 'Victoire 🏆'; text = `Par ${res.reason}.` + (!online && S.level === 5 ? ' Contre le Grand Maître !' : ''); }
+  else if (res.winner === S.color) { title = 'Victoire 🏆'; text = `Par ${res.reason}.` + (!online && S.kind === 'chess' && S.level === 5 ? ' Contre le Grand Maître !' : ''); }
   else { title = 'Défaite'; text = `${oppName} gagne par ${res.reason}.`; }
   $('overNew').textContent = online ? 'Revanche' : 'Rejouer';
+  $('overAnalyze').classList.toggle('hidden', S.kind !== 'chess');
   $('overTitle').textContent = title;
   $('overText').textContent = text;
   rememberGame();
@@ -226,17 +248,29 @@ async function tryMove(from, to) {
   if (!cands.length) return false;
   const promotion = cands[0].promotion ? await choosePromotion() : null;
   const mv = S.game.move({ from, to, promotion });
+  afterMove(mv.uci);
+  return true;
+}
+
+// Jouer un coup (tous les jeux sauf le glisser-déposer des échecs) ; renvoie true s'il est légal
+function playMove(x) {
+  if (!canPlay()) return false;
+  const text = S.game.move(x);
+  if (!text) return false;
+  afterMove(typeof text === 'string' ? text : text.uci);
+  return true;
+}
+
+// Après un coup du joueur : l'envoyer au serveur ou faire jouer l'IA
+function afterMove(text) {
   S.selected = null;
   save();
   render();
-  if (S.mode === 'learn') {
-    coachMove();
-  } else if (S.mode === 'ranked') {
-    rkApi('move', { uci: mv.uci }).catch((e) => { toast(e.message); if (S.game.history.at(-1)?.uci === mv.uci) { S.game.undo(); render(); } });
-  } else if (S.mode === 'online') {
-    api('move', { uci: mv.uci }).catch((e) => { toast(e.message); if (S.game.history.at(-1)?.uci === mv.uci) { S.game.undo(); render(); } });
-  } else { report(); if (!S.game.isGameOver()) aiTurn(); }
-  return true;
+  const undoIfRefused = (e) => { toast(e.message); if (movesOf().at(-1) === text) { S.game.undo(); render(); } };
+  if (S.mode === 'learn') coachMove();
+  else if (S.mode === 'ranked') rkApi('move', { move: text }).catch(undoIfRefused);
+  else if (S.mode === 'online') api('move', { move: text }).catch(undoIfRefused);
+  else { report(); if (!S.game.result().over) aiTurn(); }
 }
 
 async function aiTurn() {
@@ -244,16 +278,22 @@ async function aiTurn() {
   S.busy = true;
   render();
   try {
-    const r = await fetch('/api/move', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ moves: S.game.history.map((m) => m.uci), level: S.level }) });
+    const chess = S.kind === 'chess';
+    const r = await fetch(chess ? '/api/move' : '/api/games/move', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ game: S.kind, moves: movesOf(), level: S.level }) });
     const data = await r.json();
     if (gid !== S.gid) return;
     if (!r.ok) throw new Error(data.error || 'Erreur serveur');
-    S.game.move(data.uci);
-    say(data.comment || (data.warning ? `Moteur de secours · ${data.san}` : data.san));
+    if (chess) {
+      S.game.move(data.uci);
+      say(data.comment || (data.warning ? `Moteur de secours · ${data.san}` : data.san));
+    } else {
+      S.game.move(data.move);
+      say(data.comment || `L'IA joue ${board().label(data.move)}.`);
+    }
     report({ comment: data.comment || '' });
   } catch (e) {
     if (gid !== S.gid) return;
-    say(`Connexion perdue (${e.message}). Clique sur l'échiquier pour réessayer.`);
+    say(`Connexion perdue (${e.message}). Clique sur le plateau pour réessayer.`);
     S.retry = true;
   } finally {
     if (gid === S.gid) { S.busy = false; save(); render(); }
@@ -267,6 +307,7 @@ const sqAt = (x, y) => { const el = document.elementFromPoint(x, y)?.closest('.s
 boardEl.addEventListener('pointerdown', async (e) => {
   if (S.mode === 'watch') return;
   if (S.mode === 'ai' && S.retry && !S.busy && S.game.turn() !== S.color) { S.retry = false; return aiTurn(); }
+  if (S.kind !== 'chess') { if (canPlay()) board().tap?.(e); return; }
   if (!canPlay()) return;
   const sq = sqAt(e.clientX, e.clientY);
   if (sq == null) return;
@@ -285,6 +326,8 @@ boardEl.addEventListener('pointerdown', async (e) => {
   } else { S.selected = null; render(); }
 });
 
+boardEl.addEventListener('pointermove', (e) => { if (e.pointerType === 'mouse' && S.kind !== 'chess') board().hover?.(e); });
+boardEl.addEventListener('pointerleave', () => { if (S.kind !== 'chess') boardEl.querySelector('.ghost-disc')?.remove(); });
 window.addEventListener('pointermove', (e) => {
   if (!drag) return;
   if (!drag.moved && Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 5) return;
@@ -307,12 +350,12 @@ window.addEventListener('pointerup', async (e) => {
 // ---------- contrôles ----------
 function newGame() {
   S.gid++;
-  S.game = new Chess();
+  S.game = newPos();
   S.color = S.colorPick === 'r' ? (Math.random() < 0.5 ? 'w' : 'b') : S.colorPick;
   S.flipped = false; S.selected = null; S.busy = false; S.over = false; S.retry = false; S.viewers = 0;
   newWatchId();
   $('over').classList.add('hidden');
-  say(S.level === 5 ? 'Grand Maître. Bonne chance 😈' : `C'est parti. Tu as les ${S.color === 'w' ? 'Blancs' : 'Noirs'}.`);
+  say(S.kind === 'chess' && S.level === 5 ? 'Grand Maître. Bonne chance 😈' : `C'est parti. Tu joues ${sideName(S.color)}.`);
   save();
   render();
   if (S.color === 'b') aiTurn();
@@ -321,7 +364,7 @@ function newGame() {
 function setLevel(id) {
   S.level = id;
   document.querySelectorAll('#levels button').forEach((b) => b.classList.toggle('on', +b.dataset.l === id));
-  const lv = S.levels.find((l) => l.id === id);
+  const lv = aiLevels().find((l) => l.id === id);
   $('levelDesc').innerHTML = lv ? `<b>${lv.name}</b>` : '';
   save();
   render();
@@ -362,6 +405,10 @@ $('undo').onclick = () => {
   if (S.game.turn() !== S.color) aiTurn();
 };
 $('copyPgn').onclick = async () => {
+  if (S.kind !== 'chess') {
+    try { await navigator.clipboard.writeText(`${GAMES[S.kind].name} — ${board().notation()}`); toast('Coups copiés ✓'); } catch { toast('Copie impossible'); }
+    return;
+  }
   const me = S.mode === 'online' ? O.me?.name || 'Vous' : 'Vous';
   const opp = S.mode === 'online' ? O.lastOpp?.name || '?' : 'IA';
   const names = S.mode === 'watch' && W.snap ? [W.snap.white, W.snap.black] : [S.color === 'w' ? me : opp, S.color === 'b' ? me : opp];
@@ -377,29 +424,34 @@ document.querySelectorAll('.modal').forEach((m) => m.addEventListener('click', (
 // ---------- modes ----------
 function loadAI() {
   S.gid++;
-  S.game = new Chess(); S.color = 'w'; S.over = false; S.busy = false; S.selected = null; S.flipped = false;
+  S.game = newPos(); S.color = 'w'; S.over = false; S.busy = false; S.selected = null; S.flipped = false;
+  S.wid = null; S.level = S.kind === 'chess' ? 2 : GAMES[S.kind].defaultLevel;
+  renderLevels();
   const saved = load();
   if (saved?.moves) {
     S.color = saved.color || 'w';
     S.over = !!saved.over;
-    for (const u of saved.moves) if (!S.game.move(u)) break;
-    S.level = saved.level || 2;
+    S.game = posFrom(saved.moves);
+    S.level = saved.level || S.level;
     S.wid = saved.wid; S.wsecret = saved.wsecret;
   }
+  C4.resetAnimation(S.game);
   if (!S.wid) newWatchId();
   setLevel(S.level);
   if (S.game.history.length && !S.over) report();
-  if (!S.over && !S.game.isGameOver() && S.game.turn() !== S.color) aiTurn();
+  if (!S.over && !S.game.result().over && S.game.turn() !== S.color) aiTurn();
 }
 
 function setMode(m) {
   if (m === S.mode) return;
+  if (m === 'ranked' && !isRanked(G.current)) return toast(`Pas de mode classé pour ${GAMES[G.current].name}`);
   if (m !== 'online' && O.game) return toast('Partie en ligne en cours');
   if (m !== 'ranked' && R.game) return toast('Partie classée en cours');
   if (S.mode === 'watch') stopWatching();
   if (S.mode === 'learn' && L.sub === 'coach' && L.coach) L.coachMoves = S.game.history.map((m) => m.uci);
   else if (S.mode !== 'learn' && S.game.history.length) rememberGame();
   S.mode = m;
+  renderGameLabels();
   S.kind = G.current;
   try { const x = JSON.parse(sessionStorage.getItem('chess-online') || 'null'); if (x) sessionStorage.setItem('chess-online', JSON.stringify({ ...x, mode: m })); } catch {}
   document.body.classList.toggle('online-mode', m === 'online');
@@ -415,7 +467,7 @@ function setMode(m) {
   if (m === 'ai') { say('Choisis un niveau et lance la partie.'); loadAI(); }
   else if (m === 'watch') {
     S.gid++; S.busy = false; S.selected = null; S.flipped = false; S.color = 'w';
-    S.game = new Chess(); S.over = false; W.snap = null;
+    S.game = newPos(); S.over = false; W.snap = null;
     say('Choisis une partie à regarder.');
     refreshGames(); render(); renderWatch();
   } else if (m === 'learn') {
@@ -423,11 +475,11 @@ function setMode(m) {
     setLearnSub(L.sub, true);
   } else if (m === 'ranked') {
     S.gid++; S.busy = false; S.selected = null; S.flipped = false;
-    if (!R.game) { S.game = new Chess(); S.color = 'w'; S.over = false; say(R.user ? 'Choisis une cadence et lance une partie classée.' : 'Connecte-toi pour jouer en classé.'); }
+    if (!R.game) { S.game = newPos(); S.color = 'w'; S.over = false; say(R.user ? 'Choisis une cadence et lance une partie classée.' : 'Connecte-toi pour jouer en classé.'); }
     render(); refreshBoards();
   } else {
     S.gid++; S.busy = false; S.selected = null; S.flipped = false;
-    if (!O.game) { S.game = new Chess(); S.color = 'w'; S.over = false; say(O.token ? 'Défie un joueur de la liste.' : 'Choisis un pseudo pour jouer en ligne.'); }
+    if (!O.game) { S.game = newPos(); S.color = 'w'; S.over = false; say(O.token ? 'Défie un joueur de la liste.' : 'Choisis un pseudo pour jouer en ligne.'); }
     render();
     if (!O.token) setTimeout(() => $('pseudo').focus(), 50);
   }
@@ -495,7 +547,7 @@ function resetOnline(msg) {
   Object.assign(O, { token: null, me: null, es: null, players: [], incoming: [], game: null, oppAway: false });
   O.sent.clear();
   try { sessionStorage.removeItem('chess-online'); } catch {}
-  if (S.mode === 'online') { S.game = new Chess(); S.color = 'w'; S.over = false; render(); }
+  if (S.mode === 'online') { S.game = newPos(); S.color = 'w'; S.over = false; render(); }
   if (msg) toast(msg);
   renderLobby();
 }
@@ -507,21 +559,20 @@ function startGame(g, resume = false) {
   chatReset('o-' + g.gameId, g.chat);
   $('oppAway').classList.add('hidden');
   S.gid++;
-  S.game = new Chess();
-  for (const u of g.moves) S.game.move(u);
+  S.kind = g.game || 'chess';
+  S.game = posFrom(g.moves);
+  C4.resetAnimation(S.game);
   S.color = g.color; S.flipped = false; S.over = false; S.selected = null; S.busy = false;
   $('over').classList.add('hidden');
-  say(resume ? `Reprise de la partie contre ${g.opp.name}.` : `Partie contre ${g.opp.name}. Tu as les ${g.color === 'w' ? 'Blancs' : 'Noirs'}.`);
+  say(resume ? `Reprise de la partie contre ${g.opp.name}.` : `Partie contre ${g.opp.name}. Tu joues ${sideName(g.color)}.`);
   if (!resume) { toast('La partie commence !'); navigator.vibrate?.([60, 40, 60]); }
   render(); renderLobby();
   if (window.innerWidth <= 720) document.querySelector('.stage').scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
 
 function syncMoves(moves) {
-  const cur = S.game.history.map((m) => m.uci);
-  if (cur.length !== moves.length || cur.some((u, i) => u !== moves[i])) {
-    S.game = new Chess();
-    for (const u of moves) S.game.move(u);
+  if (!sameMoves(moves)) {
+    S.game = posFrom(moves);
     S.selected = null;
     if (S.game.turn() === S.color) navigator.vibrate?.(40);
   }
@@ -619,7 +670,7 @@ function report(extra = {}) {
   if (S.mode !== 'ai' || !isPublic() || !S.wid || !S.game.history.length) return;
   fetch('/api/watch/report', {
     method: 'POST', headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ id: S.wid, secret: S.wsecret, game: S.kind, moves: S.game.history.map((m) => m.uci), level: S.level, color: S.color, name: O.me?.name || '', ...extra }),
+    body: JSON.stringify({ id: S.wid, secret: S.wsecret, game: S.kind, moves: movesOf(), level: S.level, color: S.color, name: O.me?.name || '', ...extra }),
   }).then((r) => r.json()).then((d) => { if (typeof d.viewers === 'number' && d.viewers !== S.viewers) { S.viewers = d.viewers; render(); } }).catch(() => {});
 }
 $('publicAi').checked = isPublic();
@@ -676,7 +727,7 @@ function watchGame(id) {
   stopWatching();
   W.id = id; W.snap = null;
   chatReset(id);
-  S.gid++; S.game = new Chess(); S.over = false; S.selected = null; S.flipped = false; S.color = 'w';
+  S.gid++; S.game = newPos(); S.over = false; S.selected = null; S.flipped = false; S.color = 'w';
   say('Connexion à la partie…');
   render(); renderWatch();
   try { history.replaceState(null, '', '?regarder=' + encodeURIComponent(id)); } catch {}
@@ -687,11 +738,10 @@ function watchGame(id) {
     const g = JSON.parse(e.data);
     const first = !W.snap;
     W.snap = g; W.snapAt = Date.now();
-    S.kind = g.game || 'chess';
-    const cur = S.game.history.map((m) => m.uci);
-    if (cur.length !== g.moves.length || cur.some((u, i) => u !== g.moves[i])) {
-      S.game = new Chess();
-      for (const u of g.moves) S.game.move(u);
+    const kind = g.game || 'chess';
+    if (kind !== S.kind || !sameMoves(g.moves)) {
+      if (kind !== S.kind) { S.kind = kind; S.game = newPos(); C4.resetAnimation(S.game); }
+      S.game = posFrom(g.moves);
     }
     if (g.over && !S.over) { S.over = true; say(resultText(g)); }
     else if (!g.over) {
@@ -717,7 +767,7 @@ function stopWatching() {
 }
 
 $('gameList').onclick = (e) => { const b = e.target.closest('[data-watch]'); if (b) watchGame(b.dataset.watch); };
-$('watchBack').onclick = () => { stopWatching(); S.kind = G.current; S.game = new Chess(); S.over = false; say('Choisis une partie à regarder.'); render(); refreshGames(); renderWatch(); };
+$('watchBack').onclick = () => { stopWatching(); S.kind = G.current; S.game = newPos(); S.over = false; say('Choisis une partie à regarder.'); render(); refreshGames(); renderWatch(); };
 $('watchLink').onclick = async () => {
   try { await navigator.clipboard.writeText(`${location.origin}/?regarder=${encodeURIComponent(W.id)}`); toast('Lien copié ✓'); } catch { toast('Copie impossible'); }
 };
@@ -729,7 +779,7 @@ const winPct = (cp) => 50 + 50 * (2 / (1 + Math.exp(-0.00368208 * cp)) - 1);
 const moveNum = (ply) => `${Math.ceil(ply / 2)}${ply % 2 ? '.' : '…'}`;
 
 function rememberGame() {
-  if (!S.game.history.length) return;
+  if (S.kind !== 'chess' || !S.game.history.length) return; // l'analyse n'existe qu'aux échecs
   const names = S.mode === 'watch' && W.snap ? { w: W.snap.white, b: W.snap.black } : null;
   L.lastGame = { moves: S.game.history.map((m) => m.uci), color: S.mode === 'watch' ? 'w' : S.color, names };
 }
@@ -1147,12 +1197,13 @@ function setUser(u) {
 function renderAccount() {
   const u = R.user;
   $('account').innerHTML = u
-    ? `<button class="acc-chip" id="accBtn"><span class="avatar you">${esc(initial(u.username))}</span><span class="nm">${esc(u.username)}</span><span class="elo">${u.rating}</span></button>`
+    ? `<button class="acc-chip" id="accBtn"><span class="avatar you">${esc(initial(u.username))}</span><span class="nm">${esc(u.username)}</span><span class="elo" title="Elo ${esc(GAMES[G.current].name)}">${myStats().rating}</span></button>`
     : `<button id="loginBtn" class="ghost-btn">Se connecter</button>`;
   if (u) $('accBtn').onclick = () => {
-    $('accName').textContent = u.username;
-    $('accRating').textContent = u.rating; $('accPeak').textContent = u.peak;
-    $('accGames').textContent = u.games; $('accWdl').textContent = `${u.wins} / ${u.draws} / ${u.losses}`;
+    const st = myStats();
+    $('accName').textContent = `${u.username} · ${GAMES[G.current].name}`;
+    $('accRating').textContent = st.rating; $('accPeak').textContent = st.peak;
+    $('accGames').textContent = st.games; $('accWdl').textContent = `${st.wins} / ${st.draws} / ${st.losses}`;
     $('accountModal').classList.remove('hidden');
   };
   else $('loginBtn').onclick = () => openAuth('login');
@@ -1204,10 +1255,8 @@ function connectRanked() {
   on('move', (d) => {
     if (R.game?.gameId !== d.gameId) return;
     R.clock = d.clock; R.clockAt = Date.now(); R.game.drawOffer = d.drawOffer;
-    const cur = S.game.history.map((m) => m.uci);
-    if (cur.length !== d.moves.length || cur.some((u, i) => u !== d.moves[i])) {
-      S.game = new Chess();
-      for (const u of d.moves) S.game.move(u);
+    if (!sameMoves(d.moves)) {
+      S.game = posFrom(d.moves);
       S.selected = null;
       if (S.game.turn() === S.color) navigator.vibrate?.(40);
     }
@@ -1233,12 +1282,13 @@ function startRanked(g, resume = false) {
   R.queue = null; R.clock = g.clock; R.clockAt = Date.now(); R.oppOnline = g.opp.online !== false;
   chatReset('r-' + g.gameId, g.chat);
   S.gid++;
-  S.game = new Chess();
-  for (const u of g.moves) S.game.move(u);
+  S.kind = g.game || 'chess';
+  S.game = posFrom(g.moves);
+  C4.resetAnimation(S.game);
   S.color = g.color; S.flipped = false; S.over = false; S.selected = null; S.busy = false;
   $('over').classList.add('hidden');
   $('rkOppAway').classList.toggle('hidden', R.oppOnline);
-  say(resume ? `Reprise de ta partie classée contre ${g.opp.username}.` : `Partie classée ${g.tc} contre ${g.opp.username} (${g.opp.rating}). Tu as les ${g.color === 'w' ? 'Blancs' : 'Noirs'}.`);
+  say(resume ? `Reprise de ta partie classée contre ${g.opp.username}.` : `Partie classée ${g.tc} contre ${g.opp.username} (${g.opp.rating}). Tu joues ${sideName(g.color)}.`);
   if (!resume) { toast('Adversaire trouvé !'); navigator.vibrate?.([60, 40, 60]); }
   render(); renderRanked();
   if (window.innerWidth <= 720) document.querySelector('.stage').scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -1250,8 +1300,7 @@ function finishRanked(d) {
   R.lastTc = R.game.tc;
   R.game = null;
   R.clock = d.clock; R.clockAt = Date.now();
-  const cur = S.game.history.map((m) => m.uci);
-  if (d.moves && cur.join() !== d.moves.join()) { S.game = new Chess(); for (const u of d.moves) S.game.move(u); }
+  if (d.moves && !sameMoves(d.moves)) S.game = posFrom(d.moves);
   S.over = true;
   let title, text = `Par ${d.reason}.`;
   if (d.aborted) { title = 'Partie annulée'; text = `${d.reason[0].toUpperCase()}${d.reason.slice(1)}. Aucun point en jeu.`; }
@@ -1272,6 +1321,7 @@ function finishRanked(d) {
   $('overTitle').textContent = title;
   $('overText').textContent = text;
   $('overNew').textContent = 'Nouvelle partie';
+  $('overAnalyze').classList.toggle('hidden', S.kind !== 'chess');
   rememberGame();
   say(title === 'Partie annulée' ? 'Partie annulée.' : `${title} · ${d.reason}.`);
   setTimeout(() => $('over').classList.remove('hidden'), 400);
@@ -1283,7 +1333,7 @@ async function rkQueue() {
   const tc = R.tc, game = G.current;
   R.queue = { game, tc, since: Date.now() };
   chatReset(null);
-  S.game = new Chess(); S.over = false; S.color = 'w'; R.clock = null;
+  S.game = newPos(); S.over = false; S.color = 'w'; R.clock = null;
   say(`Recherche d'un adversaire en ${tc}…`);
   render(); renderRanked();
   try { await rkApi('queue', { game, tc }); } catch (e) { R.queue = null; toast(e.message); renderRanked(); }
@@ -1291,6 +1341,7 @@ async function rkQueue() {
 
 async function refreshBoards() {
   const game = G.current;
+  if (!isRanked(game)) { R.board = []; R.history = []; renderLearn(); return; }
   try { const b = await (await fetch('/api/ranked/leaderboard?game=' + game)).json(); if (game === G.current) R.board = b; } catch {}
   if (R.user) { try { const r = await fetch('/api/ranked/history?game=' + game); if (r.ok && game === G.current) R.history = await r.json(); } catch {} } else R.history = [];
   renderRanked();
@@ -1309,7 +1360,7 @@ function renderRanked() {
     $('rkRating').textContent = st.rating;
     $('rkW').textContent = st.wins; $('rkD').textContent = st.draws; $('rkL').textContent = st.losses;
   }
-  const tcs = R.tcs?.[G.current] || GAMES[G.current].timeControls;
+  const tcs = R.tcs?.[G.current] || GAMES[G.current].timeControls || {};
   if (!tcs[R.tc]) R.tc = GAMES[G.current].defaultTc;
   $('tcGrid').innerHTML = Object.entries(tcs).map(([k, v]) => `<button data-tc="${k}" class="${k === R.tc ? 'on' : ''}"><b>${k}</b><span>${v.name}</span></button>`).join('');
   $('rkPick').classList.toggle('hidden', !!R.queue);
@@ -1357,13 +1408,29 @@ $('rkResign').onclick = () => {
 };
 
 // ---------- choix du jeu ----------
+// Boutons de niveau de l'IA du jeu affiché
+function renderLevels() {
+  $('levels').innerHTML = aiLevels().map((l) => `<button data-l="${l.id}" title="${esc(l.name)}">${l.id}</button>`).join('');
+  $('levels').style.setProperty('--n', aiLevels().length);
+}
+$('levels').onclick = (e) => { const b = e.target.closest('[data-l]'); if (b) setLevel(+b.dataset.l); };
+
+// Noms des couleurs du jeu choisi (« Blancs / Noirs » ou « Rouge / Jaune ») et boutons propres au jeu
+function renderGameLabels() {
+  const g = GAMES[G.current];
+  for (const c of ['w', 'b']) { const b = document.querySelector(`#colors [data-c="${c}"]`); if (b) b.lastChild.textContent = g.colors[c]; }
+  $('copyPgn').title = G.current === 'chess' ? 'Copier PGN' : 'Copier les coups';
+}
+
 function setGame(id) {
   G.current = id;
   if (S.mode !== 'watch') S.kind = id;
+  renderGameLabels();
   R.tc = loadTc(id);
   try { localStorage.setItem('arena-game', id); } catch {}
   document.body.dataset.game = id;
   renderGamePick();
+  if (R.user) renderAccount();
 }
 
 function renderGamePick() {
@@ -1380,7 +1447,7 @@ function selectGame(id) {
   if (O.token) api('game', { game: id }).catch((e) => toast(e.message));
   O.sent.clear(); O.incoming = []; // les défis en attente concernaient l'ancien jeu
   if (S.mode === 'watch') return renderWatch(); // on continue de regarder la partie en cours
-  const m = S.mode === 'learn' && id !== 'chess' ? 'ai' : S.mode; // « Apprendre » : échecs uniquement
+  const m = (S.mode === 'learn' && id !== 'chess') || (S.mode === 'ranked' && !isRanked(id)) ? 'ai' : S.mode; // « Apprendre » et « Classé » : échecs uniquement
   S.mode = null; // recharge le mode avec le nouveau jeu
   setMode(m);
   refreshBoards();
@@ -1392,8 +1459,6 @@ $('gamePick').onclick = (e) => { const b = e.target.closest('[data-game]'); if (
   try {
     S.levels = await (await fetch('/api/levels')).json();
   } catch { S.levels = [1, 2, 3, 4, 5].map((id) => ({ id, name: `Niveau ${id}`, desc: '' })); }
-  $('levels').innerHTML = S.levels.map((l) => `<button data-l="${l.id}" title="${l.name}">${l.id}</button>`).join('');
-  document.querySelectorAll('#levels button').forEach((b) => (b.onclick = () => setLevel(+b.dataset.l)));
 
   setGame(G.current);
   loadAI();

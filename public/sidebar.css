@@ -125,3 +125,5 @@ body.sb-mini .game-pick button { min-height: 40px; }
 }
 /* « Apprendre » n'existe que pour les échecs */
 body[data-game]:not([data-game="chess"]) .learn-only { display: none !important; }
+/* « Classé » aussi : le Puissance 4 et les Dames n'ont pas de mode classé */
+body[data-game]:not([data-game="chess"]) .ranked-only { display: none !important; }

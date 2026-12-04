@@ -1,6 +1,6 @@
 # Échecs Arena — contexte du projet
 
-Site de jeux de plateau en ligne (échecs pour l'instant), en **français**, déployé sur **Railway** depuis le dépôt GitHub `Xtracker2232/chess`. Le propriétaire débute en programmation : explique simplement ce que tu fais et donne-lui les commandes exactes à lancer.
+Site de jeux de plateau en ligne (échecs, Puissance 4, Dames), en **français**, déployé sur **Railway** depuis le dépôt GitHub `Xtracker2232/chess`. Le propriétaire débute en programmation : explique simplement ce que tu fais et donne-lui les commandes exactes à lancer.
 
 ## Règles à respecter
 - **Tout le texte visible est en français.**
@@ -13,7 +13,7 @@ Site de jeux de plateau en ligne (échecs pour l'instant), en **français**, dé
 ## Lancer et tester
 ```bash
 npm start                 # http://localhost:3000 (sans DATABASE_URL : comptes en mémoire)
-npm test                  # tests des règles (perft des échecs) + registre des jeux + Elo par jeu
+npm test                  # tests des règles (perft des échecs) + registre des jeux + Elo par jeu + Puissance 4 (règles et IA)
 DATABASE_URL=postgres://… npm start   # avec PostgreSQL
 ```
 - Sans `ANTHROPIC_API_KEY`, l'IA utilise des textes / un moteur de secours : le site marche quand même.
@@ -41,6 +41,8 @@ Un seul serveur HTTP Node (`index.js`), sans framework. Chaque module expose `ha
 | `db.js` | `store` : PostgreSQL si `DATABASE_URL`, sinon mémoire. Crée les tables au démarrage (`CREATE TABLE IF NOT EXISTS`). Tables : `users` (Elo des échecs), `sessions`, `ranked_games` (colonne `game`), `ratings` (Elo des autres jeux, une ligne par joueur et par jeu). `leaderboard(n, jeu)`, `recentGames(id, n, jeu)`, `ratings(id)`. Calcul Elo (`eloUpdate`). |
 | `ranked.js` | Mode « Classé » : file d'attente par **jeu + cadence** (cadences dans le registre), Elo du jeu de la partie, appariement par Elo, **pendule gérée par le serveur**, nulle / abandon / temps, partie annulée si pas de premier coup en 30 s, enregistrement en base. SSE `/api/ranked/stream`. |
 | `watch.js` | Mode « Regarder » : registre de toutes les parties en cours, chacune avec son `game` (`o-…` en ligne, `r-…` classées, `a-…` contre l'IA), flux SSE pour les spectateurs, **chat de partie** (`postChat`, étiquettes `[BLANC]` `[NOIR]` `[SPECTATEUR]`). Les modes y publient via `watchOnline`, `watchRanked`, `/api/watch/report`. |
+| `games-ai.js` | IA des autres jeux : `POST /api/games/move { game, moves, level }` → `{ move, comment }`. Le calcul tourne dans des **workers** (`ai/worker.js`, 2 au maximum) pour ne pas bloquer le serveur. |
+| `ai/connect4.js` | IA du Puissance 4 : negamax alpha-bêta, approfondissement itératif limité en temps, table de transposition, parité des menaces. Niveaux 1-4 (Facile, Moyen, Fort, Expert ~1,5 s). |
 | `learn.js` | Mode « Apprendre » : coach (juge chaque coup, explique), indice, analyse de partie (évaluations par tranches + explications). Utilise sa propre instance Stockfish. |
 
 ### Navigateur (`public/`)
@@ -48,7 +50,9 @@ Un seul serveur HTTP Node (`index.js`), sans framework. Chaque module expose `ha
 |---|---|
 | `index.html` | Une seule page. Sidebar (`#tabs`, boutons `data-mode`), échiquier `#board`, colonne droite avec une **carte par mode** (`#aiCard`, `#onlineCard`, `#rankedCard`, `#learnCard`, `#watchCard`), chat `#chatCard`, coups `#moves`, fenêtres modales. |
 | `chess.js` | Règles des échecs, **partagées** navigateur + serveur (classe `Chess`, SAN/UCI, fin de partie, `perft`). |
-| `games/index.js` | **Registre des jeux** (partagé) : `GAMES` (nom, couleurs, étiquettes du chat, cadences du classé, `ready`), `isGame(id)`, `createGame(id)`. Interface commune : `turn()`, `moves()`, `move(coup)` → texte ou `null`, `undo()`, `history` (textes), `result()`, `key()`, `canWin(c)` facultatif. Un jeu avec `ready: false` est refusé partout et affiché « bientôt ». |
+| `games/index.js` | **Registre des jeux** (partagé) : `GAMES` (nom, couleurs, étiquettes du chat, cadences du classé, `ready`), `isGame(id)`, `createGame(id)`. Interface commune : `turn()`, `moves()`, `move(coup)` → texte ou `null`, `undo()`, `history` (textes), `result()`, `key()`, `canWin(c)` facultatif. Un jeu avec `ready: false` est refusé partout et affiché « bientôt ». **Mode Classé : échecs uniquement** (choix du propriétaire) : un jeu sans `timeControls` n'a pas de classé (`isRanked(id)`), l'onglet est caché (`.ranked-only`). « Apprendre » aussi est réservé aux échecs. |
+| `games/connect4.js` | Règles du Puissance 4 (7 × 6, Rouge = `'w'` commence, coup = colonne `'1'`…`'7'`, `result().line` = pions gagnants). |
+| `boards/connect4.js` | Affichage du Puissance 4 (grille, aperçu au survol, chute animée, liste des coups). Styles dans `games.css`. |
 | `games/chess.js` | Adaptateur des échecs vers l'interface commune (coups en UCI), sans toucher à `chess.js`. |
 | `pieces.js` | Pièces d'échecs dessinées en SVG. |
 | `app.js` | Toute la logique de l'interface (gros fichier). Jeu choisi : `G.current` (menu, `localStorage` `arena-game`, `setGame` / `selectGame`) ; `S.kind` = jeu de la partie affichée ; `BOARDS[jeu]` = dessin du plateau, liste des coups, matériel. États globaux : `S` (partie affichée, mode), `O` (en ligne), `R` (compte + classé), `W` (regarder), `L` (apprendre), `C` (chat). `setMode(m)` change de mode (classes `online-mode`, `ranked-mode`, `learn-mode`, `watch-mode` sur `<body>`). `render()` dessine l'échiquier et les joueurs. |

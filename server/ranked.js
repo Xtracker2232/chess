@@ -1,6 +1,6 @@
 // Mode classé : file d'attente par jeu + cadence, pendule gérée par le serveur, Elo enregistré en base.
 import { randomBytes } from 'node:crypto';
-import { GAMES, createGame, isGame, DEFAULT_GAME } from '../public/games/index.js';
+import { GAMES, createGame, isRanked, DEFAULT_GAME } from '../public/games/index.js';
 import { store } from './db.js';
 import { requireUser, currentUser } from './auth.js';
 import { watchRanked, onChat, postChat, chatHistory, chatOpen } from './watch.js';
@@ -134,7 +134,7 @@ export async function handleRanked(req, res, url, readBody, send) {
   const action = url.pathname.slice('/api/ranked/'.length);
 
   const qGame = url.searchParams.get('game') || DEFAULT_GAME;
-  if ((action === 'leaderboard' || action === 'history') && !isGame(qGame)) throw fail(400, 'Jeu inconnu');
+  if ((action === 'leaderboard' || action === 'history') && !isRanked(qGame)) throw fail(400, 'Pas de mode classé pour ce jeu');
   if (action === 'leaderboard' && req.method === 'GET') {
     send(res, 200, await store.leaderboard(20, qGame));
     return true;
@@ -154,7 +154,7 @@ export async function handleRanked(req, res, url, readBody, send) {
     const g = games.get(userGame.get(u.id));
     const q = queue.get(u.id);
     const ratings = await store.ratings(u.id).catch(() => ({}));
-    const tcs = Object.fromEntries(Object.keys(GAMES).filter(isGame).map((id) => [id, tcsOf(id)]));
+    const tcs = Object.fromEntries(Object.keys(GAMES).filter(isRanked).map((id) => [id, tcsOf(id)]));
     res.write(`event: hello\ndata: ${JSON.stringify({ me: u, ratings, tcs, queue: q ? { game: q.game, tc: q.tc, since: q.since } : null, game: g ? view(g, u.id) : null })}\n\n`);
     if (g) emit(g.players[g.players.w.id === u.id ? 'b' : 'w'].id, 'opp-status', { online: true });
     req.on('close', () => {
@@ -176,7 +176,7 @@ export async function handleRanked(req, res, url, readBody, send) {
 
   if (action === 'queue') {
     const game = body.game == null ? DEFAULT_GAME : String(body.game);
-    if (!isGame(game)) throw fail(400, 'Jeu inconnu');
+    if (!isRanked(game)) throw fail(400, 'Pas de mode classé pour ce jeu');
     const tc = String(body.tc);
     if (!tcsOf(game)[tc]) throw fail(400, 'Cadence inconnue');
     if (userGame.has(u.id)) throw fail(409, 'Tu as déjà une partie en cours');

@@ -1,0 +1,35 @@
+/* ===================== Plateaux des autres jeux ===================== */
+.levels { grid-template-columns: repeat(var(--n, 5), 1fr); }
+
+/* ---------- Puissance 4 ---------- */
+.board.c4 {
+  grid-template-columns: repeat(7, 1fr); grid-template-rows: repeat(6, 1fr); aspect-ratio: 7 / 6;
+  gap: 1.6%; padding: 2.2%; background: linear-gradient(160deg, #2f63d8, #1d43a8); border-radius: 12px;
+  box-shadow: inset 0 2px 0 rgba(255,255,255,.18), inset 0 -4px 10px rgba(0,0,0,.25);
+}
+.c4c { position: relative; border-radius: 50%; background: #0d1a3a; box-shadow: inset 0 3px 6px rgba(0,0,0,.6); cursor: default; }
+.board.c4.can-play .c4c { cursor: pointer; }
+.c4c .coord.f { right: auto; left: 50%; bottom: -1px; transform: translate(-50%, 100%); display: none; }
+.disc { position: absolute; inset: 0; border-radius: 50%; pointer-events: none; z-index: 1; }
+.disc.w { background: radial-gradient(circle at 35% 30%, #ff8a8a, #e0263c 55%, #a3101f); box-shadow: inset 0 -3px 0 rgba(0,0,0,.25), inset 0 0 0 4px rgba(255,255,255,.08); }
+.disc.b { background: radial-gradient(circle at 35% 30%, #fff3a6, #f6c90e 55%, #c99700); box-shadow: inset 0 -3px 0 rgba(0,0,0,.2), inset 0 0 0 4px rgba(255,255,255,.12); }
+.disc.ghost-disc { opacity: .35; }
+.disc.last::after { content: ""; position: absolute; inset: 36%; border-radius: 50%; background: rgba(255,255,255,.35); }
+.disc.drop { animation: c4drop calc(.12s + var(--fall) * .055s) cubic-bezier(.55, 0, 1, .45); }
+@keyframes c4drop { from { transform: translateY(calc(var(--fall) * -106%)); } to { transform: none; } }
+.board.c4.won .disc:not(.win) { opacity: .45; }
+.disc.win { animation: c4win 1s ease-in-out infinite alternate; box-shadow: 0 0 0 3px #fff, 0 0 18px 4px rgba(255,255,255,.55); }
+.disc.win.drop { animation: c4drop calc(.12s + var(--fall) * .055s) cubic-bezier(.55, 0, 1, .45), c4win 1s ease-in-out .5s infinite alternate; }
+@keyframes c4win { to { transform: scale(.88); } }
+@media (prefers-reduced-motion: reduce) { .disc.drop, .disc.win { animation: none; } }
+.c4dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 6px; vertical-align: 0; }
+.c4dot.w { background: #e0263c; } .c4dot.b { background: #f6c90e; }
+body.noel .board.c4 { border-radius: 12px; }
+
+/* pastilles de couleur : rouge / jaune au Puissance 4 */
+body[data-kind="connect4"] .chip.w { background: #e0263c; border-color: #ff8a8a; }
+body[data-kind="connect4"] .chip.b { background: #f6c90e; border-color: #fff3a6; }
+body[data-kind="connect4"] .chip.r { background: linear-gradient(90deg, #e0263c 50%, #f6c90e 50%); }
+
+/* boutons inutiles selon le jeu */
+body[data-kind="connect4"] #flip { display: none; }
