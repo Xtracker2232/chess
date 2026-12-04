@@ -1,0 +1,60 @@
+# Échecs Arena — contexte du projet
+
+Site de jeux de plateau en ligne (échecs pour l'instant), en **français**, déployé sur **Railway** depuis le dépôt GitHub `Xtracker2232/chess`. Le propriétaire débute en programmation : explique simplement ce que tu fais et donne-lui les commandes exactes à lancer.
+
+## Règles à respecter
+- **Tout le texte visible est en français.**
+- **Ne jamais afficher le nom « Claude » ni « Anthropic » sur le site.** On parle de « l'IA » ou de « l'ordinateur ». Les prompts envoyés à l'IA lui demandent de ne jamais donner son nom.
+- **Aucune dépendance côté navigateur** : JavaScript « vanilla » en modules ES, pas de framework, pas de bundler. Côté serveur, Node 22 en ESM, une seule dépendance npm : `pg`. N'ajoute une dépendance que si c'est vraiment nécessaire.
+- **Ne jamais mettre de secret dans le code** (clé API, adresse de la base) : tout passe par les variables Railway.
+- **Ne rien casser** : les modes existants (contre l'IA, en ligne, classé, apprendre, regarder, chat) doivent continuer de marcher. Après chaque étape, vérifie-les.
+- Le site doit être **utilisable sur téléphone** (le propriétaire teste beaucoup sur mobile).
+
+## Lancer et tester
+```bash
+npm start                 # http://localhost:3000 (sans DATABASE_URL : comptes en mémoire)
+npm test                  # tests des règles des échecs (perft)
+DATABASE_URL=postgres://… npm start   # avec PostgreSQL
+```
+- Sans `ANTHROPIC_API_KEY`, l'IA utilise des textes / un moteur de secours : le site marche quand même.
+- Sans Stockfish installé, un moteur interne (`server/engine.js`) prend le relais. En local sous Linux : `apt install stockfish`.
+- Pour les tests d'interface, Playwright fonctionne bien (plusieurs navigateurs en parallèle pour simuler deux joueurs + un spectateur). Teste aussi en 390×844 (téléphone) : sur mobile, la navigation est dans la sidebar qu'on ouvre avec le bouton `#navToggle`.
+
+## Déploiement (Railway)
+- `Dockerfile` : Node 22 + Stockfish (`/usr/games/stockfish`) + `npm install`. `railway.json` : healthcheck sur `/api/health`.
+- Variables du service du jeu : `ANTHROPIC_API_KEY`, `DATABASE_URL` (référence vers le service PostgreSQL). Facultatives : `CLAUDE_MODEL_FAST/MID/STRONG`, `STOCKFISH_MOVETIME`, `STOCKFISH_THREADS`, `STOCKFISH_HASH`.
+- `/api/health` renvoie `base: "postgresql"` ou `"mémoire"` : si c'est « mémoire » en production, `DATABASE_URL` est mal réglée.
+- Le propriétaire publie avec `git add . && git commit -m "…" && git push` ; Railway redéploie tout seul.
+
+## Architecture
+
+### Serveur (`server/`)
+Un seul serveur HTTP Node (`index.js`), sans framework. Chaque module expose `handleX(req, res, url, readBody, send)` qui renvoie `true` s'il a traité la route.
+| Fichier | Rôle |
+|---|---|
+| `index.js` | Routage, fichiers statiques de `public/`, `/api/health`, `/api/levels`, `/api/move` (coup de l'IA aux échecs). Initialise la base avant d'écouter. |
+| `ai.js` | Niveaux 1-5 contre l'IA (1-3 : l'API de l'IA choisit parmi les coups légaux ; 4 : Stockfish propose, l'IA choisit ; 5 : Stockfish pleine puissance). Exporte `callClaude`, `hasKey`, `LEVELS`. |
+| `stockfish.js` | Pilote UCI (classe `Stockfish`, file d'attente, `analyse({ moves, movetime, depth, multipv, skill })`). |
+| `engine.js` | Moteur alpha-bêta interne de secours (`searchBest`). |
+| `online.js` | Mode « En ligne » : pseudo temporaire (jeton), liste des joueurs, défis, parties, le tout en mémoire. Flux temps réel en **SSE** (`/api/online/stream`) + POST. |
+| `auth.js` | Comptes : inscription / connexion / déconnexion, mots de passe en scrypt, session en cookie HttpOnly `sid` (hachée en base). `currentUser(req)`, `requireUser(req)`. |
+| `db.js` | `store` : PostgreSQL si `DATABASE_URL`, sinon mémoire. Crée les tables au démarrage (`CREATE TABLE IF NOT EXISTS`). Tables : `users` (Elo des échecs), `sessions`, `ranked_games`. Calcul Elo (`eloUpdate`). |
+| `ranked.js` | Mode « Classé » : file d'attente par cadence (`TIME_CONTROLS`), appariement par Elo, **pendule gérée par le serveur**, nulle / abandon / temps, partie annulée si pas de premier coup en 30 s, enregistrement en base. SSE `/api/ranked/stream`. |
+| `watch.js` | Mode « Regarder » : registre de toutes les parties en cours (`o-…` en ligne, `r-…` classées, `a-…` contre l'IA), flux SSE pour les spectateurs, **chat de partie** (`postChat`, étiquettes `[BLANC]` `[NOIR]` `[SPECTATEUR]`). Les modes y publient via `watchOnline`, `watchRanked`, `/api/watch/report`. |
+| `learn.js` | Mode « Apprendre » : coach (juge chaque coup, explique), indice, analyse de partie (évaluations par tranches + explications). Utilise sa propre instance Stockfish. |
+
+### Navigateur (`public/`)
+| Fichier | Rôle |
+|---|---|
+| `index.html` | Une seule page. Sidebar (`#tabs`, boutons `data-mode`), échiquier `#board`, colonne droite avec une **carte par mode** (`#aiCard`, `#onlineCard`, `#rankedCard`, `#learnCard`, `#watchCard`), chat `#chatCard`, coups `#moves`, fenêtres modales. |
+| `chess.js` | Règles des échecs, **partagées** navigateur + serveur (classe `Chess`, SAN/UCI, fin de partie, `perft`). |
+| `pieces.js` | Pièces d'échecs dessinées en SVG. |
+| `app.js` | Toute la logique de l'interface (gros fichier). États globaux : `S` (partie affichée, mode), `O` (en ligne), `R` (compte + classé), `W` (regarder), `L` (apprendre), `C` (chat). `setMode(m)` change de mode (classes `online-mode`, `ranked-mode`, `learn-mode`, `watch-mode` sur `<body>`). `render()` dessine l'échiquier et les joueurs. |
+| `style.css` | Styles de base (variables CSS dans `:root`). |
+| `sidebar.css` / `sidebar.js` | Barre latérale : fixe sur ordinateur (réductible), cachée sur mobile (bouton ☰). |
+| `noel.css` / `noel.js` | Thème de Noël **temporaire**, activé par `class="noel"` sur `<body>`. Ne mets pas de logique de jeu dedans. |
+
+### Modèles à suivre
+- **Règles partagées** : un module ES dans `public/` importé à la fois par le navigateur et par le serveur (comme `chess.js`). Le serveur **revalide toujours** les coups.
+- **Temps réel** : SSE (`text/event-stream`) + requêtes POST, avec un ping toutes les 20 s pour le proxy Railway. Pas de WebSocket.
+- **Tout ce qui est en mémoire est perdu au redémarrage** (parties en cours, mode en ligne). Seuls les comptes, Elo et parties classées sont en base.
