@@ -1,0 +1,114 @@
+/* ===================== Thème de Noël =====================
+   Pour le retirer après les fêtes : enlever class="noel" sur <body> dans index.html
+   (ou supprimer les deux lignes noel.css / noel.js). */
+
+body.noel {
+  --bg: #06110d;
+  --card: rgba(14, 30, 24, .74);
+  --card-solid: #0f211a;
+  --line: rgba(255, 255, 255, .08);
+  --line2: rgba(255, 255, 255, .14);
+  --muted: #9fb3a8;
+  --accent: #e0383e;
+  --accent2: #f6c453;
+  --light: #f4ecdc;
+  --dark: #2e6a4f;
+  --sel: rgba(246, 196, 83, .6);
+  --last: rgba(246, 196, 83, .45);
+}
+
+/* ---------- fond : nuit d'hiver ---------- */
+body.noel .bg { background: radial-gradient(1200px 800px at 50% -10%, #12322a 0%, var(--bg) 62%); }
+body.noel .g1 { background: #c81f2d; opacity: .26; }
+body.noel .g2 { background: #1f7a4d; opacity: .32; }
+body.noel .g3 { background: #d9a520; opacity: .16; }
+body.noel .grid { opacity: 0; }
+body.noel .bg::after { /* étoiles */
+  content: ""; position: absolute; inset: 0; opacity: .55;
+  background-image:
+    radial-gradient(1.5px 1.5px at 8% 12%, #fff 50%, transparent 51%), radial-gradient(1px 1px at 22% 30%, #fff 50%, transparent 51%),
+    radial-gradient(1.5px 1.5px at 38% 8%, #fff 50%, transparent 51%), radial-gradient(1px 1px at 55% 22%, #fff 50%, transparent 51%),
+    radial-gradient(2px 2px at 71% 6%, #ffe9a8 50%, transparent 51%), radial-gradient(1px 1px at 84% 26%, #fff 50%, transparent 51%),
+    radial-gradient(1.5px 1.5px at 93% 14%, #fff 50%, transparent 51%), radial-gradient(1px 1px at 14% 48%, #fff 50%, transparent 51%),
+    radial-gradient(1px 1px at 64% 40%, #fff 50%, transparent 51%), radial-gradient(1.5px 1.5px at 46% 54%, #fff 50%, transparent 51%);
+  animation: twinkle 5s ease-in-out infinite alternate;
+}
+@keyframes twinkle { from { opacity: .35; } to { opacity: .7; } }
+
+/* ---------- guirlande lumineuse en haut ---------- */
+.garland { position: fixed; top: 0; left: 0; right: 0; height: 26px; z-index: 40; pointer-events: none; display: none; }
+body.noel .garland { display: block; }
+.garland svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.garland .bulbs { position: absolute; inset: 0; display: flex; justify-content: space-around; padding: 0 12px; }
+.garland .bulb { width: 9px; height: 13px; border-radius: 50% 50% 45% 45%; margin-top: 9px; position: relative; animation: blinkbulb 2.4s ease-in-out infinite; }
+.garland .bulb::before { content: ""; position: absolute; top: -4px; left: 2px; width: 5px; height: 4px; border-radius: 1px; background: #3d4a43; }
+.garland .bulb:nth-child(4n+1) { background: #ff4a52; color: #ff4a52; }
+.garland .bulb:nth-child(4n+2) { background: #ffd34d; color: #ffd34d; animation-delay: -.6s; }
+.garland .bulb:nth-child(4n+3) { background: #4ade80; color: #4ade80; animation-delay: -1.2s; }
+.garland .bulb:nth-child(4n+4) { background: #5ab0ff; color: #5ab0ff; animation-delay: -1.8s; }
+.garland .bulb:nth-child(odd) { margin-top: 12px; }
+@keyframes blinkbulb { 0%, 100% { box-shadow: 0 0 10px 2px currentColor; opacity: 1; } 50% { box-shadow: 0 0 2px 0 currentColor; opacity: .45; } }
+body.noel .top { padding-top: 30px; }
+
+/* ---------- logo et titre ---------- */
+body.noel .logo { background: linear-gradient(135deg, #e0383e, #9e1520); box-shadow: 0 6px 22px rgba(224, 56, 62, .45); position: relative; }
+body.noel .logo::after { /* bonnet de Père Noël */
+  content: ""; position: absolute; width: 30px; height: 22px; top: -15px; right: -10px; transform: rotate(18deg);
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 60 44'%3E%3Cpath d='M6 34 C14 12 30 2 44 6 C52 8 54 18 50 26 L46 22 C40 16 32 20 30 34 Z' fill='%23d8222b'/%3E%3Crect x='2' y='31' width='34' height='10' rx='5' fill='%23fff'/%3E%3Ccircle cx='50' cy='28' r='6' fill='%23fff'/%3E%3C/svg%3E") no-repeat center / contain;
+}
+body.noel .brand b { color: var(--accent2); }
+.noel-tag { display: none; margin-left: 4px; padding: 3px 9px; border-radius: 999px; font-size: 11.5px; font-weight: 700; color: #ffe7a3; background: rgba(224, 56, 62, .22); border: 1px solid rgba(246, 196, 83, .35); }
+body.noel .noel-tag { display: inline-block; }
+.snow-btn { display: none; width: 34px; height: 34px; padding: 0; border-radius: 50%; font-size: 16px; line-height: 1; }
+body.noel .snow-btn { display: inline-grid; place-items: center; }
+.snow-btn.off { opacity: .45; }
+
+/* ---------- échiquier : cadre sucre d'orge + neige ---------- */
+body.noel .board-frame {
+  position: relative;
+  background: repeating-linear-gradient(-45deg, #d8222b 0 14px, #fbf6ee 14px 28px);
+  border: none;
+  box-shadow: 0 30px 80px rgba(0, 0, 0, .6), 0 0 0 1px rgba(255,255,255,.15);
+}
+body.noel .board-frame::before { /* neige posée sur le cadre */
+  content: ""; position: absolute; left: 6px; right: 6px; top: -9px; height: 18px; z-index: 4; pointer-events: none;
+  background: radial-gradient(circle at 10px 14px, #fff 9px, transparent 10px) 0 0 / 30px 18px repeat-x;
+  filter: drop-shadow(0 2px 2px rgba(0,0,0,.25));
+}
+body.noel .board-frame::after { /* houx */
+  content: ""; position: absolute; width: 54px; height: 44px; right: -14px; bottom: -16px; z-index: 5; pointer-events: none;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 54 44'%3E%3Cpath d='M27 24 C18 10 6 14 2 8 C6 20 0 26 6 30 C10 26 18 30 27 24Z' fill='%231f7a4d'/%3E%3Cpath d='M27 24 C36 10 48 14 52 8 C48 20 54 26 48 30 C44 26 36 30 27 24Z' fill='%2327915c'/%3E%3Ccircle cx='23' cy='28' r='5' fill='%23e0262f'/%3E%3Ccircle cx='31' cy='29' r='5' fill='%23c81f2d'/%3E%3Ccircle cx='27' cy='22' r='5' fill='%23ff3b44'/%3E%3C/svg%3E") no-repeat center / contain;
+}
+body.noel .sq.l .coord { color: #2e6a4f; } body.noel .sq.d .coord { color: #f4ecdc; }
+
+/* ---------- cartes, boutons, onglets ---------- */
+body.noel .card, body.noel .player, body.noel .tabs { border-color: rgba(246, 196, 83, .12); }
+body.noel button.primary { background: linear-gradient(135deg, #e0383e, #a3161f); box-shadow: 0 8px 24px rgba(224, 56, 62, .35); }
+body.noel button.primary:hover:not(:disabled) { background: linear-gradient(135deg, #f0484e, #c81f2d); }
+body.noel .tabs button.on { box-shadow: inset 0 -2px 0 var(--accent2), inset 0 0 0 1px var(--line2); }
+body.noel .levels button.on, body.noel .tc-grid button.on { background: linear-gradient(135deg, #e0383e, #a3161f); }
+body.noel .avatar.ai { background: linear-gradient(135deg, #e0383e, #9e1520); }
+body.noel .avatar.you { background: linear-gradient(135deg, #2e7d57, #1b4d36); color: #fff; }
+body.noel .rk-rating { background: linear-gradient(135deg, #ffe08a, #f6c453); -webkit-background-clip: text; background-clip: text; }
+body.noel .clock.active { background: #fbf6ee; }
+body.noel .modal-box { background: linear-gradient(180deg, #13281f, #0f211a); border-color: rgba(246, 196, 83, .25); position: relative; }
+body.noel .modal-box::before { content: "🎄"; position: absolute; top: -22px; left: 50%; transform: translateX(-50%); font-size: 34px; filter: drop-shadow(0 4px 8px rgba(0,0,0,.4)); }
+body.noel #promo .modal-box::before { content: none; }
+
+/* ---------- neige qui tombe ---------- */
+#snow { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 50; display: none; }
+body.noel #snow { display: block; }
+body.noel.no-snow #snow { display: none; }
+
+/* ---------- pluie d'étoiles en cas de victoire ---------- */
+.star-burst { position: fixed; z-index: 200; pointer-events: none; font-size: 20px; animation: starfall 1.6s cubic-bezier(.2, .7, .4, 1) forwards; }
+@keyframes starfall { from { transform: translate(0, 0) rotate(0) scale(.6); opacity: 1; } to { transform: translate(var(--dx), var(--dy)) rotate(var(--rot)) scale(1); opacity: 0; } }
+
+@media (max-width: 720px) {
+  body.noel .top { padding-top: 26px; }
+  .noel-tag { display: none !important; }
+  body.noel .board-frame::after { width: 42px; height: 34px; right: -8px; bottom: -12px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .garland .bulb, body.noel .bg::after { animation: none; }
+}
