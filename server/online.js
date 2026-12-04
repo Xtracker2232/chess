@@ -3,6 +3,7 @@
 import { randomBytes } from 'node:crypto';
 import { GAMES, createGame, isGame, gameId } from '../public/games/index.js';
 import { watchOnline, viewersOf, setViewersListener, onChat, postChat, chatHistory, chatOpen, setOnlineNameResolver } from './watch.js';
+import { currentUser } from './auth.js';
 
 const players = new Map(); // id -> joueur
 const byToken = new Map(); // token -> joueur
@@ -18,7 +19,7 @@ function emit(p, event, data) {
   try { p.res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`); } catch {}
 }
 
-const publicList = () => [...players.values()].map((p) => ({ id: p.id, name: p.name, game: p.game, status: p.gameId ? 'playing' : 'idle', away: !p.res }));
+const publicList = () => [...players.values()].map((p) => ({ id: p.id, name: p.name, game: p.game, status: p.gameId ? 'playing' : 'idle', away: !p.res, avatar: p.avatar }));
 let listTimer = null;
 function broadcastPlayers() { // regroupe les mises à jour rapprochées
   if (listTimer) return;
@@ -28,7 +29,7 @@ function broadcastPlayers() { // regroupe les mises à jour rapprochées
 function gameView(g, p) {
   const color = g.white === p.id ? 'w' : 'b';
   const opp = players.get(color === 'w' ? g.black : g.white);
-  return { gameId: g.id, game: g.game, color, opp: { id: opp?.id, name: opp?.name || '?' }, moves: g.pos.history, viewers: viewersOf(g.id), chat: chatHistory('o-' + g.id) };
+  return { gameId: g.id, game: g.game, color, opp: { id: opp?.id, name: opp?.name || '?', avatar: opp?.avatar || null }, moves: g.pos.history, viewers: viewersOf(g.id), chat: chatHistory('o-' + g.id) };
 }
 
 function endGame(g, winner, reason) {
@@ -88,7 +89,7 @@ export async function handleOnline(req, res, url, readBody, send) {
     p.res = res;
     clearTimeout(p.leaveTimer);
     const g = p.gameId && games.get(p.gameId);
-    emit(p, 'hello', { me: { id: p.id, name: p.name }, players: publicList(), game: g ? gameView(g, p) : null, incoming: [...p.incoming].map((id) => ({ from: id, name: players.get(id)?.name })).filter((c) => c.name) });
+    emit(p, 'hello', { me: { id: p.id, name: p.name, avatar: p.avatar }, players: publicList(), game: g ? gameView(g, p) : null, incoming: [...p.incoming].map((id) => ({ from: id, name: players.get(id)?.name })).filter((c) => c.name) });
     if (g) emit(players.get(g.white === p.id ? g.black : g.white), 'opp-status', { away: false });
     broadcastPlayers();
     req.on('close', () => {
@@ -110,12 +111,13 @@ export async function handleOnline(req, res, url, readBody, send) {
     if (!NAME_RE.test(name)) throw fail(400, 'Pseudo : 2 à 16 caractères (lettres, chiffres, _ - .)');
     if ([...players.values()].some((p) => p.name.toLowerCase() === name.toLowerCase())) throw fail(409, 'Pseudo déjà pris');
     if (players.size >= 500) throw fail(503, 'Trop de joueurs connectés');
-    const p = { id: rid(6), token: rid(18), name, game: gameId(body.game), res: null, gameId: null, incoming: new Set() };
+    const user = await currentUser(req).catch(() => null); // connecté avec un compte : sa photo s'affiche
+    const p = { id: rid(6), token: rid(18), name, game: gameId(body.game), res: null, gameId: null, incoming: new Set(), avatar: user?.avatar || null };
     players.set(p.id, p);
     byToken.set(p.token, p);
     p.leaveTimer = setTimeout(() => { if (!p.res) removePlayer(p); }, GRACE_MS);
     broadcastPlayers();
-    send(res, 200, { id: p.id, token: p.token, name: p.name });
+    send(res, 200, { id: p.id, token: p.token, name: p.name, avatar: p.avatar });
     return true;
   }
 
@@ -169,7 +171,7 @@ export async function handleOnline(req, res, url, readBody, send) {
     const whiteFirst = Math.random() < 0.5;
     const g = { id: rid(6), game: p.game, white: whiteFirst ? from.id : p.id, black: whiteFirst ? p.id : from.id, pos: createGame(p.game), over: false };
     games.set(g.id, g);
-    watchOnline.start(g, players.get(g.white).name, players.get(g.black).name);
+    watchOnline.start(g, players.get(g.white).name, players.get(g.black).name, { w: players.get(g.white).avatar, b: players.get(g.black).avatar });
     for (const x of [p, from]) {
       x.gameId = g.id;
       clearChallenges(x);

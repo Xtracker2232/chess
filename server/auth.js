@@ -67,7 +67,25 @@ async function openSession(req, res, user) {
   res.setHeader('set-cookie', cookie(req, token, SESSION_DAYS * 86400));
 }
 
+// Type d'image d'après ses premiers octets (on ne fait pas confiance à ce que dit le navigateur)
+function imageType(buf) {
+  if (buf.length > 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return 'image/jpeg';
+  if (buf.length > 8 && buf.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return 'image/png';
+  if (buf.length > 12 && buf.toString('ascii', 0, 4) === 'RIFF' && buf.toString('ascii', 8, 12) === 'WEBP') return 'image/webp';
+  return null;
+}
+const AVATAR_MAX = 70_000; // le navigateur réduit la photo à 256 × 256 avant l'envoi (~20-40 Ko)
+
 export async function handleAuth(req, res, url, readBody, send) {
+  // Photo de profil d'un joueur : GET /api/avatar/12?v=… (l'adresse change à chaque nouvelle photo)
+  const av = /^\/api\/avatar\/(\d{1,9})$/.exec(url.pathname);
+  if (av && req.method === 'GET') {
+    const img = await store.getAvatar(+av[1]);
+    if (!img) { send(res, 404, { error: 'Introuvable' }); return true; }
+    res.writeHead(200, { 'content-type': img.mime, 'cache-control': 'public, max-age=31536000, immutable', 'x-content-type-options': 'nosniff', 'content-security-policy': "default-src 'none'" });
+    res.end(img.data);
+    return true;
+  }
   if (!url.pathname.startsWith('/api/auth/')) return false;
   const action = url.pathname.slice('/api/auth/'.length);
 
@@ -98,6 +116,18 @@ export async function handleAuth(req, res, url, readBody, send) {
     delete u.pass_hash;
     await openSession(req, res, u);
     send(res, 200, { user: u });
+    return true;
+  }
+
+  if (action === 'avatar') { // { image: "data:image/jpeg;base64,…" } ou { image: null } pour retirer la photo
+    const u = await requireUser(req);
+    if (body.image == null) { await store.setAvatar(u.id, null, null); send(res, 200, { avatar: null }); return true; }
+    const m = /^data:image\/(jpeg|png|webp);base64,([A-Za-z0-9+/=]+)$/.exec(String(body.image));
+    const buf = m && Buffer.from(m[2], 'base64');
+    const mime = buf && imageType(buf);
+    if (!mime) throw fail(400, 'Image invalide (JPEG, PNG ou WebP)');
+    if (buf.length > AVATAR_MAX) throw fail(413, 'Image trop lourde (maximum 70 Ko)');
+    send(res, 200, { avatar: await store.setAvatar(u.id, mime, buf) });
     return true;
   }
 

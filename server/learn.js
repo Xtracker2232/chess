@@ -2,7 +2,7 @@
 import { Chess } from '../public/chess.js';
 import { Stockfish } from './stockfish.js';
 import { searchBest } from './engine.js';
-import { callClaude, hasKey } from './ai.js';
+import { callClaude, hasKey, useLang } from './ai.js';
 
 const fish = new Stockfish(); // instance dédiée : l'analyse ne ralentit pas les parties
 const fail = (status, error) => Object.assign(new Error(error), { status });
@@ -128,6 +128,7 @@ export async function handleLearn(req, res, url, readBody, send) {
   const action = url.pathname.slice('/api/learn/'.length);
   throttle(req);
   const body = await readBody(req);
+  useLang(body.lang);
   const moves = Array.isArray(body.moves) ? body.moves.map(String) : [];
 
   // Coach : juge le dernier coup du joueur, l'explique, puis l'adversaire répond

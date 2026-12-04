@@ -69,7 +69,7 @@ function flag(g) {
 }
 
 // e = entrée de la file : l'Elo affiché est celui du jeu de la partie
-function publicPlayer(e) { return { id: e.user.id, username: e.user.username, rating: e.rating }; }
+function publicPlayer(e) { return { id: e.user.id, username: e.user.username, rating: e.rating, avatar: e.user.avatar || null }; }
 
 function startGame(a, b) {
   const { game, tc } = a;

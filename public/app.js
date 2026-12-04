@@ -3,6 +3,9 @@ import { pieceSrc } from '/pieces.js';
 import { GAMES, isGame, isRanked, createGame } from '/games/index.js';
 import * as C4 from '/boards/connect4.js';
 import * as DR from '/boards/draughts.js';
+import { prefs, onPref, initSettings, setPref } from '/settings.js';
+import { play } from '/sound.js';
+import { t, lang, onLangChange } from '/i18n.js';
 
 const GLYPH = { k: '♚', q: '♛', r: '♜', b: '♝', n: '♞', p: '♟' };
 const PIECE_URL = pieceSrc;
@@ -13,7 +16,7 @@ const boardEl = $('board');
 
 // jeu choisi dans le menu (mémorisé) ; S.kind = jeu de la partie affichée (peut différer en mode Regarder)
 const G = { current: (() => { try { const v = localStorage.getItem('arena-game'); return isGame(v) ? v : 'chess'; } catch { return 'chess'; } })() };
-const S = { mode: 'ai', kind: G.current, game: new Chess(), color: 'w', colorPick: 'w', level: 2, flipped: false, selected: null, busy: false, gid: 0, over: false, levels: [], glyph: false };
+const S = { mode: 'ai', kind: G.current, game: new Chess(), color: 'w', colorPick: 'w', level: 2, flipped: false, selected: null, busy: false, gid: 0, over: false, levels: [], glyph: prefs.pieces === 'symboles' };
 // état du mode en ligne
 const W = { id: null, es: null, list: [], snap: null, snapAt: 0, timer: null };
 const L = { sub: 'coach', level: 2, colorPick: 'w', coach: false, coachMoves: null, coachColor: 'w', marks: {}, feedback: null, hint: null, lastGame: null, review: null, rgid: 0 };
@@ -31,6 +34,13 @@ const sideName = (c, kind = S.kind) => GAMES[kind].side[c]; // « les Blancs »,
 const aiLevels = (kind = S.kind) => (kind === 'chess' ? S.levels : GAMES[kind].levels);
 const esc = (t) => String(t ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const initial = (n) => (String(n || '?').trim()[0] || '?').toUpperCase();
+// Photo de profil sur un avatar (adresse donnée par le serveur : /api/avatar/12?v=…), sinon l'initiale
+const AVATAR_RE = /^\/api\/avatar\/\d+\?v=\d+$/;
+function setPhoto(el, url) {
+  const ok = typeof url === 'string' && AVATAR_RE.test(url);
+  el.classList.toggle('photo', ok);
+  el.style.backgroundImage = ok ? `url("${url}")` : '';
+}
 
 // ---------- pièces (SVG maison, voir pieces.js) ----------
 
@@ -76,15 +86,18 @@ const BOARDS = {
     },
     tap: (e) => {
       const el = e.target.closest?.('[data-sq]') || document.elementFromPoint(e.clientX, e.clientY)?.closest('[data-sq]');
-      const r = DR.tap(el ? +el.dataset.sq : null, S.game, S.color);
-      if (r.play) return playMove(r.play);
-      if (r.hint) toast(r.hint);
-      render();
+      drTap(el ? +el.dataset.sq : null);
     },
     notation: () => DR.notation(S.game),
     label: DR.moveLabel,
   },
 };
+function drTap(i) {
+  const r = DR.tap(i, S.game, S.color);
+  if (r.play) return playMove(r.play);
+  if (r.hint) toast(r.hint);
+  render();
+}
 // Numéros des cases des Dames (affichés par défaut, mémorisé)
 const drNumbers = () => { try { return localStorage.getItem('dames-numeros') !== '0'; } catch { return true; } };
 $('nums').onclick = () => { try { localStorage.setItem('dames-numeros', drNumbers() ? '0' : '1'); } catch {} render(); };
@@ -127,7 +140,21 @@ function drawChessBoard() {
   boardEl.replaceChildren(frag);
 }
 
+// Son du dernier coup : seulement quand la partie affichée avance d'un coup
+let sndMoves = [];
+function moveSound() {
+  const cur = movesOf();
+  const one = cur.length === sndMoves.length + 1 && sndMoves.every((m, i) => m === cur[i]);
+  sndMoves = cur;
+  if (!one) return;
+  if (S.kind === 'connect4') return play('drop');
+  if (S.kind === 'draughts') return play(cur.at(-1).includes('x') ? 'capture' : 'move');
+  const san = S.game.history.at(-1)?.san || '';
+  play(/[+#]/.test(san) ? 'check' : san.includes('x') ? 'capture' : 'move');
+}
+
 function render() {
+  moveSound();
   if (DR.D.sel != null && (S.kind !== 'draughts' || !canPlay() || DR.D.game !== S.game || S.game.history.length !== DR.D.ply)) DR.reset();
   const g = S.game;
   const B = board();
@@ -183,9 +210,23 @@ function render() {
     $('botName').textContent = 'Vous';
     $('botAvatar').textContent = 'V';
   }
+  const [topPh, botPh] = photos();
+  setPhoto($('topAvatar'), topPh); setPhoto($('botAvatar'), botPh);
   renderClocks();
+  update3d();
   const res = g.result();
   if (res.over && !S.over && !ranked) finish(res);
+}
+
+// Photos des deux joueurs affichés [en haut, en bas]
+function photos() {
+  const me = R.user?.avatar || null;
+  const bw = (S.color === 'w') !== S.flipped;
+  if (S.mode === 'watch') { const a = W.snap?.avatars || {}; return [bw ? a.b : a.w, bw ? a.w : a.b]; }
+  if (S.mode === 'ranked') return [R.game?.opp?.avatar, R.game?.me?.avatar || me];
+  if (S.mode === 'online') return [O.game?.opp?.avatar || O.lastOpp?.avatar, O.me?.avatar];
+  if (S.mode === 'learn' && L.sub === 'review') return [null, null];
+  return [null, me];
 }
 
 function renderMaterial() {
@@ -253,6 +294,9 @@ function finish(res) {
   $('overAnalyze').classList.toggle('hidden', S.kind !== 'chess');
   $('overTitle').textContent = title;
   $('overText').textContent = text;
+  const result = res.resign || (res.winner && res.winner !== S.color) ? 'loss' : res.winner ? 'win' : 'draw';
+  $('over').dataset.result = result;
+  play(result);
   rememberGame();
   setTimeout(() => $('over').classList.remove('hidden'), 400);
 }
@@ -310,7 +354,7 @@ async function aiTurn() {
   render();
   try {
     const chess = S.kind === 'chess';
-    const r = await fetch(chess ? '/api/move' : '/api/games/move', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ game: S.kind, moves: movesOf(), level: S.level }) });
+    const r = await fetch(chess ? '/api/move' : '/api/games/move', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ game: S.kind, moves: movesOf(), level: S.level, lang: lang() }) });
     const data = await r.json();
     if (gid !== S.gid) return;
     if (!r.ok) throw new Error(data.error || 'Erreur serveur');
@@ -342,11 +386,8 @@ boardEl.addEventListener('pointerdown', async (e) => {
   if (!canPlay()) return;
   const sq = sqAt(e.clientX, e.clientY);
   if (sq == null) return;
-  if (S.selected != null && sq !== S.selected && await tryMove(S.selected, sq)) return;
-  const p = S.game.state.board[sq];
-  if (p && colorOf(p) === S.color) {
-    S.selected = sq;
-    render();
+  const p = await chessTap(sq);
+  if (p) {
     const size = boardEl.querySelector('.sq').getBoundingClientRect().width;
     const wrap = document.createElement('div');
     wrap.innerHTML = pieceHTML(p, 'ghost');
@@ -354,8 +395,51 @@ boardEl.addEventListener('pointerdown', async (e) => {
     if (S.glyph) ghost.style.fontSize = getComputedStyle(boardEl.querySelector('.pc')).fontSize;
     else { ghost.style.width = size + 'px'; ghost.style.height = size + 'px'; }
     drag = { from: sq, ghost, moved: false, x: e.clientX, y: e.clientY };
-  } else { S.selected = null; render(); }
+  }
 });
+// Toucher une case aux échecs : jouer vers cette case, ou choisir la pièce (renvoyée pour la glisser)
+async function chessTap(sq) {
+  if (sq != null && S.selected != null && sq !== S.selected && await tryMove(S.selected, sq)) return null;
+  const p = sq == null ? null : S.game.state.board[sq];
+  if (p && colorOf(p) === S.color) { S.selected = sq; render(); return p; }
+  S.selected = null; render(); return null;
+}
+
+// ---------- vue 3D (chargée seulement quand on l'active) ----------
+let V3 = null, v3Loading = null;
+function update3d() {
+  if (!V3 || !prefs.view3d) return;
+  V3.update({ kind: S.kind, game: S.game, boardEl, bottomWhite: (S.color === 'w') !== S.flipped, canPlay: canPlay(), color: S.color, numbers: drNumbers() });
+}
+async function tap3d(i) {
+  if (S.mode === 'watch') return;
+  if (S.mode === 'ai' && S.retry && !S.busy && S.game.turn() !== S.color) { S.retry = false; return aiTurn(); }
+  if (!canPlay()) return;
+  if (S.kind === 'connect4') { if (i != null) playMove(String(i + 1)); return; }
+  if (S.kind === 'draughts') return drTap(i);
+  chessTap(i);
+}
+async function setView3d(on) {
+  document.body.classList.toggle('view3d', on);
+  $('view3dBtn').classList.toggle('on', on);
+  if (!on) { V3?.pause(); return; }
+  if (!V3) {
+    if (!v3Loading) {
+      $('board3d').innerHTML = `<div class="v3d-load">${t('Chargement de la 3D…')}</div>`;
+      v3Loading = import('/view3d.js').then((m) => m.create($('board3d'), { onTap: tap3d }));
+    }
+    try { V3 = await v3Loading; } catch (e) {
+      console.error(e); v3Loading = null;
+      $('board3d').innerHTML = '';
+      toast(t('La 3D ne marche pas sur cet appareil'));
+      setPref('view3d', false);
+      return;
+    }
+    if (!prefs.view3d) return;
+  }
+  V3.resume();
+  update3d();
+}
 
 boardEl.addEventListener('pointermove', (e) => { if (e.pointerType === 'mouse' && S.kind !== 'chess') board().hover?.(e); });
 boardEl.addEventListener('pointerleave', () => { if (S.kind !== 'chess') boardEl.querySelector('.ghost-disc')?.remove(); });
@@ -551,6 +635,7 @@ function connect() {
   on('challenge', (c) => {
     if (!O.incoming.some((x) => x.from === c.from)) O.incoming.push(c);
     toast(`${c.name} te défie !`);
+    play('notify');
     navigator.vibrate?.(120);
     renderLobby();
   });
@@ -596,7 +681,7 @@ function startGame(g, resume = false) {
   S.color = g.color; S.flipped = false; S.over = false; S.selected = null; S.busy = false;
   $('over').classList.add('hidden');
   say(resume ? `Reprise de la partie contre ${g.opp.name}.` : `Partie contre ${g.opp.name}. Tu joues ${sideName(g.color)}.`);
-  if (!resume) { toast('La partie commence !'); navigator.vibrate?.([60, 40, 60]); }
+  if (!resume) { toast('La partie commence !'); play('start'); navigator.vibrate?.([60, 40, 60]); }
   render(); renderLobby();
   if (window.innerWidth <= 720) document.querySelector('.stage').scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
@@ -634,6 +719,7 @@ function renderLobby() {
   if (!logged) return;
   $('meName').textContent = O.me?.name || '';
   $('meAvatar').textContent = initial(O.me?.name);
+  setPhoto($('meAvatar'), O.me?.avatar);
   $('gameBar').classList.toggle('hidden', !O.game);
   $('oppName').textContent = O.game?.opp?.name || '';
   $('playerCount').textContent = others.length ? `· ${others.length}` : '';
@@ -652,7 +738,7 @@ function renderLobby() {
     else if (O.sent.has(p.id)) btn = `<button data-cancel="${esc(p.id)}">Annuler</button>`;
     else btn = `<button class="go" data-ch="${esc(p.id)}" ${O.game ? 'disabled' : ''}>Défier</button>`;
     const st = (p.away ? 'absent' : p.status === 'playing' ? 'en partie' : O.sent.has(p.id) ? 'défi envoyé…' : 'disponible') + (otherGame ? ` · ${GAMES[p.game]?.name || ''}` : '');
-    return `<li><i class="on-dot ${p.away ? 'away' : p.status === 'playing' ? 'busy' : ''}"></i><div class="pn">${esc(p.name)}<div class="st">${st}</div></div>${btn}</li>`;
+    return `<li><i class="on-dot ${p.away ? 'away' : p.status === 'playing' ? 'busy' : ''}"></i><div class="pn"><span translate="no">${esc(p.name)}</span><div class="st">${st}</div></div>${btn}</li>`;
   }).join('') : `<li class="empty">Personne d'autre pour l'instant… envoie le lien à un ami !</li>`;
 }
 
@@ -675,7 +761,7 @@ $('joinForm').onsubmit = async (e) => {
     const r = await fetch('/api/online/join', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name, game: G.current }) });
     const d = await r.json();
     if (!r.ok) throw new Error(d.error || 'Erreur');
-    O.token = d.token; O.me = { id: d.id, name: d.name };
+    O.token = d.token; O.me = { id: d.id, name: d.name, avatar: d.avatar };
     saveSession();
     connect();
     say('Défie un joueur de la liste.');
@@ -685,7 +771,7 @@ $('joinForm').onsubmit = async (e) => {
 };
 
 $('leaveBtn').onclick = () => {
-  if (O.game && !confirm('Quitter ? La partie en cours sera perdue.')) return;
+  if (O.game && !confirm(t('Quitter ? La partie en cours sera perdue.'))) return;
   api('leave').catch(() => {});
   resetOnline();
   say('Choisis un pseudo pour jouer en ligne.');
@@ -816,7 +902,7 @@ function rememberGame() {
 }
 
 async function learnApi(action, body) {
-  const r = await fetch('/api/learn/' + action, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  const r = await fetch('/api/learn/' + action, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ...body, lang: lang() }) });
   const d = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(d.error || 'Erreur serveur');
   return d;
@@ -1070,7 +1156,7 @@ function renderLearn() {
     $('lnRanked').innerHTML = list.map((g) => {
       const white = g.white_id === R.user?.id;
       const score = g.result === '1/2-1/2' ? 'n' : (g.result === '1-0') === white ? 'v' : 'd';
-      return `<li><span class="res ${score}">${{ v: 'V', n: 'N', d: 'D' }[score]}</span><span class="who">${esc((white ? g.black_name : g.white_name) || '?')} <span class="tc">· ${esc(g.time_control)}</span></span><button class="ghost-btn" data-rg="${esc(g.id)}">Analyser</button></li>`;
+      return `<li><span class="res ${score}" data-i18n="lettre:${score.toUpperCase()}">${score.toUpperCase()}</span><span class="who"><span translate="no">${esc((white ? g.black_name : g.white_name) || '?')}</span> <span class="tc">· ${esc(g.time_control)}</span></span><button class="ghost-btn" data-rg="${esc(g.id)}">Analyser</button></li>`;
     }).join('');
     return;
   }
@@ -1126,7 +1212,7 @@ function renderChat() {
   const list = $('chatList');
   const atBottom = list.scrollHeight - list.scrollTop - list.clientHeight < 40;
   list.innerHTML = C.msgs.length
-    ? C.msgs.map((m) => `<li class="t-${TAG_CLASS[m.tag] || 's'}"><span class="ctag">[${esc(m.tag)}]</span> <b>${esc(m.name)}</b> <span class="ctext">${esc(m.text)}</span></li>`).join('')
+    ? C.msgs.map((m) => `<li class="t-${TAG_CLASS[m.tag] || 's'}"><span class="ctag">[${esc(m.tag)}]</span> <b translate="no">${esc(m.name)}</b> <span class="ctext" translate="no">${esc(m.text)}</span></li>`).join('')
     : `<li class="empty">Aucun message pour l'instant.</li>`;
   if (atBottom || C.msgs.length <= 1) list.scrollTop = list.scrollHeight;
 }
@@ -1228,16 +1314,78 @@ function setUser(u) {
 function renderAccount() {
   const u = R.user;
   $('account').innerHTML = u
-    ? `<button class="acc-chip" id="accBtn"><span class="avatar you">${esc(initial(u.username))}</span><span class="nm">${esc(u.username)}</span><span class="elo" title="Elo ${esc(GAMES[G.current].name)}">${myStats().rating}</span></button>`
+    ? `<button class="acc-chip" id="accBtn"><span class="avatar you" id="chipAvatar">${esc(initial(u.username))}</span><span class="nm" translate="no">${esc(u.username)}</span><span class="elo" title="Elo ${esc(GAMES[G.current].name)}">${myStats().rating}</span></button>`
     : `<button id="loginBtn" class="ghost-btn">Se connecter</button>`;
+  if (u) setPhoto($('chipAvatar'), u.avatar);
+  renderProfile();
   if (u) $('accBtn').onclick = () => {
     const st = myStats();
+    $('accAvatar').textContent = initial(u.username);
+    setPhoto($('accAvatar'), u.avatar);
+    $('avatarRemove').classList.toggle('hidden', !u.avatar);
     $('accName').textContent = `${u.username} · ${GAMES[G.current].name}`;
     $('accRating').textContent = st.rating; $('accPeak').textContent = st.peak;
     $('accGames').textContent = st.games; $('accWdl').textContent = `${st.wins} / ${st.draws} / ${st.losses}`;
     $('accountModal').classList.remove('hidden');
   };
   else $('loginBtn').onclick = () => openAuth('login');
+}
+
+// ---------- photo de profil ----------
+// La photo est recadrée en carré et réduite à 256 × 256 dans le navigateur avant l'envoi.
+async function shrinkPhoto(file) {
+  const img = await new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const im = new Image();
+    im.onload = () => { URL.revokeObjectURL(url); resolve(im); };
+    im.onerror = () => { URL.revokeObjectURL(url); reject(new Error(t('Cette image est illisible'))); };
+    im.src = url;
+  });
+  const side = Math.min(img.naturalWidth, img.naturalHeight);
+  if (!side) throw new Error(t('Cette image est illisible'));
+  const c = document.createElement('canvas');
+  c.width = c.height = 256;
+  const ctx = c.getContext('2d');
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(img, (img.naturalWidth - side) / 2, (img.naturalHeight - side) / 2, side, side, 0, 0, 256, 256);
+  for (const q of [0.86, 0.72, 0.55]) {
+    const data = c.toDataURL('image/jpeg', q);
+    if (data.length < 90_000) return data;
+  }
+  return c.toDataURL('image/jpeg', 0.4);
+}
+async function uploadPhoto(image) {
+  const r = await fetch('/api/auth/avatar', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ image }) });
+  const d = await r.json().catch(() => ({}));
+  if (r.status === 401) setUser(null);
+  if (!r.ok) throw new Error(d.error || 'Erreur serveur');
+  R.user.avatar = d.avatar;
+  renderAccount(); render(); renderRanked(); renderLobby();
+  setPhoto($('accAvatar'), d.avatar);
+  $('avatarRemove').classList.toggle('hidden', !d.avatar);
+  toast(d.avatar ? 'Photo enregistrée ✓' : 'Photo retirée');
+}
+async function pickPhoto(input) {
+  const file = input.files?.[0];
+  input.value = '';
+  if (!file || !R.user) return;
+  try { await uploadPhoto(await shrinkPhoto(file)); } catch (e) { toast(e.message); }
+}
+$('avatarFile').onchange = (e) => pickPhoto(e.target);
+$('avatarRemove').onclick = () => uploadPhoto(null).catch((e) => toast(e.message));
+// Section « Profil » des paramètres
+function renderProfile() {
+  const box = $('setProfile');
+  if (!box) return;
+  const u = R.user;
+  box.innerHTML = u
+    ? `<div class="avatar you xl" id="setAvatar">${esc(initial(u.username))}</div><div class="acc-photo-btns"><b translate="no">${esc(u.username)}</b><label class="ghost-btn file-btn">${u.avatar ? 'Changer la photo' : 'Choisir une photo'}<input type="file" accept="image/*" hidden id="setAvatarFile" /></label>${u.avatar ? '<button class="link" id="setAvatarRemove">Retirer la photo</button>' : ''}<small class="muted">Elle s'affiche à côté de ton nom pour tous les joueurs.</small></div>`
+    : `<p>Connecte-toi pour mettre une photo de profil.</p><button class="ghost-btn" id="setLogin">Se connecter</button>`;
+  if (u) {
+    setPhoto($('setAvatar'), u.avatar);
+    $('setAvatarFile').onchange = (e) => pickPhoto(e.target);
+    if ($('setAvatarRemove')) $('setAvatarRemove').onclick = () => uploadPhoto(null).catch((e) => toast(e.message));
+  } else $('setLogin').onclick = () => { $('settingsModal').classList.add('hidden'); openAuth('login'); };
 }
 
 $('logoutBtn').onclick = async () => {
@@ -1320,7 +1468,7 @@ function startRanked(g, resume = false) {
   $('over').classList.add('hidden');
   $('rkOppAway').classList.toggle('hidden', R.oppOnline);
   say(resume ? `Reprise de ta partie classée contre ${g.opp.username}.` : `Partie classée ${g.tc} contre ${g.opp.username} (${g.opp.rating}). Tu joues ${sideName(g.color)}.`);
-  if (!resume) { toast('Adversaire trouvé !'); navigator.vibrate?.([60, 40, 60]); }
+  if (!resume) { toast('Adversaire trouvé !'); play('start'); navigator.vibrate?.([60, 40, 60]); }
   render(); renderRanked();
   if (window.innerWidth <= 720) document.querySelector('.stage').scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
@@ -1351,6 +1499,8 @@ function finishRanked(d) {
   }
   $('overTitle').textContent = title;
   $('overText').textContent = text;
+  $('over').dataset.result = title === 'Victoire 🏆' ? 'win' : title === 'Défaite' ? 'loss' : 'draw';
+  play($('over').dataset.result);
   $('overNew').textContent = 'Nouvelle partie';
   $('overAnalyze').classList.toggle('hidden', S.kind !== 'chess');
   rememberGame();
@@ -1405,14 +1555,14 @@ function renderRanked() {
     $('rkDraw').textContent = g.drawOffer === g.color ? 'Nulle proposée…' : '½ Proposer nulle';
   }
   $('leaderboard').innerHTML = R.board.length
-    ? R.board.map((p, i) => `<li class="${u && p.id === u.id ? 'me' : ''}"><span class="pos">${i + 1}</span><span class="nm">${esc(p.username)}</span><span class="el">${p.rating}</span></li>`).join('')
+    ? R.board.map((p, i) => `<li class="${u && p.id === u.id ? 'me' : ''}"><span class="pos">${i + 1}</span>${p.avatar && AVATAR_RE.test(p.avatar) ? `<i class="mini-av" style="background-image:url('${p.avatar}')"></i>` : ''}<span class="nm" translate="no">${esc(p.username)}</span><span class="el">${p.rating}</span></li>`).join('')
     : `<li class="empty">Aucune partie classée pour l'instant.</li>`;
   $('rkHistWrap').classList.toggle('hidden', !u);
   if (u) $('rkHistory').innerHTML = R.history.length ? R.history.map((g) => {
     const white = g.white_id === u.id;
     const score = g.result === '1/2-1/2' ? 'n' : (g.result === '1-0') === white ? 'v' : 'd';
     const diff = white ? g.white_after - g.white_before : g.black_after - g.black_before;
-    return `<li><span class="res ${score}">${{ v: 'V', n: 'N', d: 'D' }[score]}</span><span class="who">${esc((white ? g.black_name : g.white_name) || '?')} <span class="tc">· ${esc(g.time_control)} · ${esc(g.reason)}</span></span><span class="delta ${diff >= 0 ? 'up' : 'down'}">${diff >= 0 ? '+' : ''}${diff}</span></li>`;
+    return `<li><span class="res ${score}" data-i18n="lettre:${score.toUpperCase()}">${score.toUpperCase()}</span><span class="who"><span translate="no">${esc((white ? g.black_name : g.white_name) || '?')}</span> <span class="tc">· ${esc(g.time_control)} · ${esc(g.reason)}</span></span><span class="delta ${diff >= 0 ? 'up' : 'down'}">${diff >= 0 ? '+' : ''}${diff}</span></li>`;
   }).join('') : `<li class="empty">Pas encore de partie classée.</li>`;
 }
 
@@ -1484,6 +1634,17 @@ function selectGame(id) {
   refreshBoards();
 }
 $('gamePick').onclick = (e) => { const b = e.target.closest('[data-game]'); if (b) selectGame(b.dataset.game); };
+
+// ---------- paramètres ----------
+initSettings();
+onPref((k) => {
+  if (k === 'pieces') { S.glyph = prefs.pieces === 'symboles'; render(); }
+  if (k === 'view3d') setView3d(prefs.view3d);
+  if (k === 'board' || k === 'noel') update3d();
+});
+$('view3dBtn').onclick = () => setPref('view3d', !prefs.view3d);
+if (prefs.view3d) setView3d(true);
+onLangChange(() => { renderLevels(); setLevel(S.level); });
 
 // ---------- démarrage ----------
 (async () => {

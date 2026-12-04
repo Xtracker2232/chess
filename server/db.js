@@ -54,10 +54,18 @@ CREATE TABLE IF NOT EXISTS ratings (
   PRIMARY KEY (user_id, game)
 );
 CREATE INDEX IF NOT EXISTS ratings_game_idx ON ratings (game, rating DESC);
+-- Photos de profil : l'image est à part (pour ne pas alourdir les listes), users.avatar_v change à chaque nouvelle photo
+ALTER TABLE users ADD COLUMN IF NOT EXISTS avatar_v BIGINT;
+CREATE TABLE IF NOT EXISTS avatars (
+  user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  mime TEXT NOT NULL,
+  data BYTEA NOT NULL
+);
 `;
 
-const PUBLIC_COLS = 'id, username, rating, peak, games, wins, draws, losses';
-const pub = (u) => u && { id: u.id, username: u.username, rating: u.rating, peak: u.peak, games: u.games, wins: u.wins, draws: u.draws, losses: u.losses };
+const PUBLIC_COLS = 'id, username, rating, peak, games, wins, draws, losses, avatar_v';
+export const avatarUrl = (id, v) => (v ? `/api/avatar/${id}?v=${v}` : null);
+const pub = (u) => u && { id: u.id, username: u.username, rating: u.rating, peak: u.peak, games: u.games, wins: u.wins, draws: u.draws, losses: u.losses, avatar: avatarUrl(u.id, u.avatar_v) };
 const stats = (x) => ({ rating: x.rating, peak: x.peak, games: x.games, wins: x.wins, draws: x.draws, losses: x.losses });
 const isChess = (game) => !game || game === 'chess';
 
@@ -124,7 +132,7 @@ class PgStore {
   }
 
   async sessionUser(tokenHash) {
-    const r = await this.pool.query(`SELECT u.id, u.username, u.rating, u.peak, u.games, u.wins, u.draws, u.losses FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = $1 AND s.expires_at > now()`, [tokenHash]);
+    const r = await this.pool.query(`SELECT u.id, u.username, u.rating, u.peak, u.games, u.wins, u.draws, u.losses, u.avatar_v FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = $1 AND s.expires_at > now()`, [tokenHash]);
     return pub(r.rows[0]) || null;
   }
 
@@ -166,7 +174,7 @@ class PgStore {
   async leaderboard(limit = 20, game = 'chess') {
     const r = isChess(game)
       ? await this.pool.query(`SELECT ${PUBLIC_COLS} FROM users WHERE games > 0 ORDER BY rating DESC, games DESC LIMIT $1`, [limit])
-      : await this.pool.query(`SELECT u.id, u.username, r.rating, r.peak, r.games, r.wins, r.draws, r.losses FROM ratings r JOIN users u ON u.id = r.user_id
+      : await this.pool.query(`SELECT u.id, u.username, u.avatar_v, r.rating, r.peak, r.games, r.wins, r.draws, r.losses FROM ratings r JOIN users u ON u.id = r.user_id
          WHERE r.game = $2 AND r.games > 0 ORDER BY r.rating DESC, r.games DESC LIMIT $1`, [limit, game]);
     return r.rows.map(pub);
   }
@@ -176,6 +184,27 @@ class PgStore {
     const u = await this.pool.query(`SELECT ${PUBLIC_COLS} FROM users WHERE id = $1`, [userId]);
     const r = await this.pool.query('SELECT game, rating, peak, games, wins, draws, losses FROM ratings WHERE user_id = $1', [userId]);
     return { ...(u.rows[0] ? { chess: stats(u.rows[0]) } : {}), ...Object.fromEntries(r.rows.map((x) => [x.game, stats(x)])) };
+  }
+
+  // Photo de profil : data = Buffer (ou null pour la retirer) ; renvoie la nouvelle adresse de l'image
+  async setAvatar(userId, mime, data) {
+    if (!data) {
+      await this.pool.query('DELETE FROM avatars WHERE user_id = $1', [userId]);
+      await this.pool.query('UPDATE users SET avatar_v = NULL WHERE id = $1', [userId]);
+      return null;
+    }
+    const v = Date.now();
+    await this.pool.query('INSERT INTO avatars (user_id, mime, data) VALUES ($1, $2, $3) ON CONFLICT (user_id) DO UPDATE SET mime = $2, data = $3', [userId, mime, data]);
+    await this.pool.query('UPDATE users SET avatar_v = $2 WHERE id = $1', [userId, v]);
+    return avatarUrl(userId, v);
+  }
+  async getAvatar(userId) {
+    const r = await this.pool.query('SELECT mime, data FROM avatars WHERE user_id = $1', [userId]);
+    return r.rows[0] || null;
+  }
+  async avatarOf(userId) {
+    const r = await this.pool.query('SELECT avatar_v FROM users WHERE id = $1', [userId]);
+    return avatarUrl(userId, r.rows[0]?.avatar_v);
   }
 
   async recentGames(userId, limit = 10, game = 'chess') {
@@ -192,6 +221,7 @@ class PgStore {
 class MemoryStore {
   kind = 'mémoire';
   users = []; sessions = new Map(); rankedGames = []; gameRatings = new Map(); // `${userId}:${jeu}` -> Elo d'un autre jeu
+  avatars = new Map(); // userId -> { mime, data }
   async init() {}
   async createUser(username, passHash) {
     if (this.users.some((u) => u.username_lower === username.toLowerCase())) throw new ConflictError('Ce nom est déjà pris');
@@ -221,13 +251,23 @@ class MemoryStore {
     return out;
   }
   async leaderboard(limit = 20, game = 'chess') {
-    const rows = isChess(game) ? this.users : [...this.gameRatings.values()].filter((r) => r.game === game).map((r) => ({ ...r, username: this.users.find((u) => u.id === r.id).username }));
+    const rows = isChess(game) ? this.users : [...this.gameRatings.values()].filter((r) => r.game === game).map((r) => { const u = this.users.find((x) => x.id === r.id); return { ...r, username: u.username, avatar_v: u.avatar_v }; });
     return rows.filter((u) => u.games > 0).sort((a, b) => b.rating - a.rating || b.games - a.games).slice(0, limit).map(pub);
   }
   async ratings(userId) {
     const u = this.users.find((x) => x.id === userId);
     return { ...(u ? { chess: stats(u) } : {}), ...Object.fromEntries([...this.gameRatings.values()].filter((r) => r.id === userId).map((r) => [r.game, stats(r)])) };
   }
+  async setAvatar(userId, mime, data) {
+    const u = this.users.find((x) => x.id === userId);
+    if (!u) return null;
+    if (!data) { this.avatars.delete(userId); u.avatar_v = null; return null; }
+    this.avatars.set(userId, { mime, data });
+    u.avatar_v = Date.now();
+    return avatarUrl(userId, u.avatar_v);
+  }
+  async getAvatar(userId) { return this.avatars.get(userId) || null; }
+  async avatarOf(userId) { const u = this.users.find((x) => x.id === userId); return avatarUrl(userId, u?.avatar_v); }
   async recentGames(userId, limit = 10, game = 'chess') { return this.rankedGames.filter((g) => (g.white_id === userId || g.black_id === userId) && g.game === game).slice(0, limit); }
 }
 

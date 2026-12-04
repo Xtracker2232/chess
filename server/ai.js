@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 // Logique des niveaux : Claude joue seul, ou Claude + Stockfish, ou Stockfish à pleine puissance.
 import { Chess, START_FEN } from '../public/chess.js';
 import { searchBest } from './engine.js';
@@ -22,8 +23,16 @@ export const LEVELS = {
 
 export const hasKey = () => !!process.env.ANTHROPIC_API_KEY;
 
+// Langue des phrases de l'IA : choisie par le joueur (paramètres du site), gardée pour toute la requête
+const LANG_NAMES = { en: 'anglais (English)', es: 'espagnol (español)', de: 'allemand (Deutsch)' };
+const langStore = new AsyncLocalStorage();
+export const useLang = (lang) => langStore.enterWith(LANG_NAMES[lang] ? lang : 'fr');
+
 export async function callClaude({ model, system, messages, maxTokens = 400 }) {
   if (!hasKey()) throw new Error('ANTHROPIC_API_KEY manquante');
+  const lang = langStore.getStore();
+  if (system && LANG_NAMES[lang]) system += `
+IMPORTANT : le joueur lit en ${LANG_NAMES[lang]}. Écris toutes tes phrases destinées au joueur (commentaires, explications) en ${LANG_NAMES[lang]}, jamais en français. Les clés JSON et les coups restent inchangés.`;
   const r = await fetch('https://api.anthropic.com/v1/messages', {
     method: 'POST',
     headers: { 'content-type': 'application/json', 'x-api-key': process.env.ANTHROPIC_API_KEY, 'anthropic-version': '2023-06-01' },

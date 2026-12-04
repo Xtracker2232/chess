@@ -21,6 +21,7 @@ export const setViewersListener = (fn) => { onViewers = fn; };
 function snapshot(g) {
   return {
     id: g.id, game: g.game || DEFAULT_GAME, kind: g.kind, white: g.white, black: g.black,
+    avatars: { w: g.avatars?.w || null, b: g.avatars?.b || null }, // photos de profil des joueurs (comptes)
     level: g.level ? { id: g.level, name: g.levelName } : null,
     moves: g.moves, comment: g.comment || '', over: g.over, result: g.result, viewers: g.viewers.size,
     tc: g.tc || null, clock: g.clock ? { ...g.clock, age: Date.now() - g.clockAt } : null,
@@ -54,7 +55,7 @@ function upsert(id, data) {
 
 // ----- parties en ligne (appelé par online.js) -----
 export const watchOnline = {
-  start: (g, whiteName, blackName) => upsert('o-' + g.id, { game: g.game, kind: 'online', white: whiteName, black: blackName, moves: [] }),
+  start: (g, whiteName, blackName, avatars = {}) => upsert('o-' + g.id, { game: g.game, kind: 'online', white: whiteName, black: blackName, avatars, moves: [] }),
   move: (g) => games.has('o-' + g.id) && upsert('o-' + g.id, { moves: g.pos.history }),
   end: (g, winner, reason) => games.has('o-' + g.id) && upsert('o-' + g.id, { over: true, result: { winner, reason } }),
 };
@@ -62,7 +63,7 @@ export const watchOnline = {
 const rname = (p) => `${p.username} (${p.rating})`;
 const rres = (r) => (r === '1-0' ? 'w' : r === '0-1' ? 'b' : null);
 export const watchRanked = {
-  start: (g, clock) => upsert('r-' + g.id, { game: g.game, kind: 'ranked', tc: g.tc, white: rname(g.players.w), black: rname(g.players.b), moves: [], clock, clockAt: Date.now() }),
+  start: (g, clock) => upsert('r-' + g.id, { game: g.game, kind: 'ranked', tc: g.tc, white: rname(g.players.w), black: rname(g.players.b), avatars: { w: g.players.w.avatar || null, b: g.players.b.avatar || null }, moves: [], clock, clockAt: Date.now() }),
   move: (g, clock) => games.has('r-' + g.id) && upsert('r-' + g.id, { moves: g.pos.history, clock, clockAt: Date.now() }),
   end: (g, result, reason, clock) => games.has('r-' + g.id) && upsert('r-' + g.id, { over: true, result: { winner: rres(result), reason }, clock, clockAt: Date.now() }),
 };
@@ -176,6 +177,7 @@ export async function handleWatch(req, res, url, readBody, send) {
     const level = levels[+b.level] ? +b.level : 2;
     const levelName = levels[level]?.name || '';
     const ai = levelName ? `IA · ${levelName}` : 'IA';
+    const me = await currentUser(req).catch(() => null); // joueur connecté : sa photo s'affiche
     const r = pos.result();
     let over = false, result = null;
     if (r.over) { over = true; result = { winner: r.winner, reason: r.reason }; }
@@ -183,6 +185,7 @@ export async function handleWatch(req, res, url, readBody, send) {
     if (g?.over && !over) { clearTimeout(g.removeTimer); } // « annuler » après la fin : la partie reprend
     g = upsert(key, {
       game, kind: 'ai', secret, level, levelName, white: color === 'w' ? name : ai, black: color === 'w' ? ai : name,
+      avatars: { [color]: me?.avatar || null },
       moves: pos.history, comment: typeof b.comment === 'string' ? b.comment.slice(0, 300) : g?.comment || '', over, result,
     });
     send(res, 200, { viewers: g.viewers.size });

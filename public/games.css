@@ -37,8 +37,8 @@ body[data-kind="connect4"] #flip { display: none; }
 /* ---------- Dames (10 × 10) ---------- */
 .board.dr { grid-template-columns: repeat(10, 1fr); grid-template-rows: repeat(10, 1fr); }
 .drs { position: relative; min-width: 0; min-height: 0; display: grid; place-items: center; }
-.drs.l { background: #f0d9b5; }
-.drs.d { background: #8b5a3c; cursor: pointer; }
+.drs.l { background: var(--dr-l, #f0d9b5); }
+.drs.d { background: var(--dr-d, #8b5a3c); cursor: pointer; }
 .drs.last::before, .drs.sel::before, .drs.path::before { content: ""; position: absolute; inset: 0; }
 .drs.last::before { background: rgba(255, 214, 102, .32); }
 .drs.path::before { background: rgba(120, 200, 255, .28); }
