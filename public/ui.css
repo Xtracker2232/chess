@@ -1,0 +1,204 @@
+/* ===================== Interface (refonte) =====================
+   Couche de style chargée après style.css / sidebar.css / settings.css et avant noel.css :
+   elle donne l'allure générale du site (cartes, boutons, listes, barre d'outils du plateau,
+   invitations, barre du bas sur téléphone). Le thème de Noël s'applique par-dessus. */
+
+:root {
+  --radius: 18px;
+  --ok: #34d399;
+  --warn: #fbbf24;
+  --bad: #fb7185;
+  --surface: rgba(255, 255, 255, .045);
+  --surface2: rgba(255, 255, 255, .075);
+  --ring: 0 0 0 3px rgba(224, 138, 95, .28);
+  --shadow: 0 1px 0 rgba(255, 255, 255, .05) inset, 0 18px 40px -18px rgba(0, 0, 0, .7);
+  --bn-h: 0px; /* hauteur de la barre du bas (téléphone) */
+}
+body { font-size: 14.5px; letter-spacing: -.005em; }
+::selection { background: rgba(224, 138, 95, .35); }
+:focus-visible { outline: 2px solid var(--accent2); outline-offset: 2px; }
+
+/* ---------- mise en page ---------- */
+.layout { gap: 26px; padding-bottom: calc(40px + var(--bn-h)); }
+.side { width: min(94vw, 360px); gap: 12px; }
+.stage { gap: 10px; }
+
+/* ---------- cartes ---------- */
+.card { border-radius: var(--radius); padding: 18px; box-shadow: var(--shadow); }
+.lbl { font-size: 11px; letter-spacing: .9px; margin-bottom: 9px; display: flex; align-items: center; gap: 6px; }
+.list-lbl { margin-top: 4px; }
+.desc { font-size: 13px; line-height: 1.45; }
+
+/* ---------- boutons ---------- */
+button { border-radius: 12px; min-height: 38px; font-weight: 600; }
+button.primary { min-height: 46px; border-radius: 13px; font-size: 15px; letter-spacing: -.01em; }
+button.primary:focus-visible { box-shadow: var(--ring); }
+button.icon { min-height: 0; }
+.ghost-btn { min-height: 34px; border-radius: 10px; font-weight: 600; }
+.seg { gap: 6px; padding: 4px; border-radius: 14px; background: rgba(0, 0, 0, .22); border: 1px solid var(--line); }
+.seg button { border: none; background: none; border-radius: 10px; min-height: 36px; color: var(--muted); }
+.seg button:hover:not(:disabled) { background: var(--surface); color: var(--text); }
+.seg button.on { background: var(--surface2); color: var(--text); box-shadow: 0 1px 0 rgba(255, 255, 255, .08) inset, 0 4px 12px rgba(0, 0, 0, .25); }
+.levels { gap: 6px; }
+.levels button { min-height: 44px; border-radius: 12px; }
+input, textarea { border-radius: 12px; }
+input.search { width: 100%; margin: 0 0 10px; padding: 10px 12px 10px 36px; font-size: 14px;
+  background: rgba(0, 0, 0, .22) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%238b92a1' stroke-width='2.2' stroke-linecap='round'%3E%3Ccircle cx='11' cy='11' r='7'/%3E%3Cpath d='m20 20-3.5-3.5'/%3E%3C/svg%3E") 11px 50% / 16px no-repeat; }
+.check { margin: 2px 0 14px; }
+
+/* ---------- joueurs autour du plateau ---------- */
+.player { padding: 9px 12px; border-radius: 16px; gap: 12px; }
+.player .avatar { width: 40px; height: 40px; border-radius: 50%; }
+.avatar.sm { border-radius: 50%; }
+.avatar.photo { background-size: cover; background-position: center; }
+.pname { font-size: 15px; }
+.status { padding: 3px 10px; border-radius: 999px; background: rgba(224, 138, 95, .14); }
+
+/* ---------- barre d'outils sous le plateau ---------- */
+.board-tools { display: flex; align-items: center; gap: 6px; padding: 6px; border-radius: 16px; background: var(--card); border: 1px solid var(--line); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); }
+.board-tools button.icon { width: 42px; height: 40px; border-radius: 11px; border: none; background: none; color: var(--muted); }
+.board-tools button.icon:hover:not(:disabled) { background: var(--surface2); color: var(--text); }
+.board-tools button.icon svg { width: 19px; height: 19px; }
+.board-tools .v3d-btn b { font-size: 12.5px; font-weight: 800; letter-spacing: .3px; }
+.board-tools .bt-gap { flex: 1; }
+.board-tools button.danger { color: var(--muted); }
+.board-tools button.danger:hover:not(:disabled) { color: #ff8a98; }
+/* outils cachés selon le mode : on garde la barre propre */
+body.watch-mode .board-tools .play-only, body.learn-mode .board-tools .play-only { display: none !important; }
+.moves-head .tools button.icon { width: 32px; height: 32px; border-radius: 9px; }
+
+/* ---------- liste des coups ---------- */
+.moves { border-radius: 12px; overflow: hidden auto; }
+.moves .m.cur { border-radius: 8px; }
+
+/* ---------- message de l'IA ---------- */
+.msg { align-items: center; }
+.msg .avatar { border-radius: 50%; }
+.msg p { margin: 0; font-size: 13.5px; line-height: 1.45; }
+
+/* ---------- barre latérale ---------- */
+.sb-invite {
+  display: flex; align-items: center; gap: 10px; width: calc(100% - 4px); margin: 6px 2px 2px; padding: 10px 12px; min-height: 42px;
+  border: 1px solid rgba(224, 138, 95, .35); border-radius: 12px; background: rgba(224, 138, 95, .12); color: var(--text); font-weight: 700; white-space: nowrap;
+}
+.sb-invite:hover:not(:disabled) { background: rgba(224, 138, 95, .2); border-color: rgba(224, 138, 95, .55); }
+.sb-invite svg, .top-invite svg, .link-btn svg { width: 19px; height: 19px; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.sb-invite svg { color: var(--accent2); }
+body.sb-mini .sb-invite { justify-content: center; padding: 10px 0; }
+body .sidebar .tabs button { border-radius: 12px; }
+body .sidebar .tabs button.on { background: var(--surface2); box-shadow: inset 0 0 0 1px var(--line2); }
+body .sidebar .tabs button.on svg { color: var(--accent2); }
+.game-pick { border-radius: 14px; }
+.game-pick button { border-radius: 11px; min-height: 0; }
+
+/* ---------- en-tête (téléphone) ---------- */
+.top-invite { width: 40px; height: 40px; min-height: 0; padding: 0; display: grid; place-items: center; border-radius: 11px; flex: none; color: var(--accent2); }
+.top-mode { margin-left: auto; }
+
+/* ---------- En ligne ---------- */
+.me-row { gap: 12px; padding-bottom: 14px; margin-bottom: 14px; }
+.me-row .avatar.sm { width: 40px; height: 40px; font-size: 15px; }
+.me-t { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.me-t b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15px; }
+.me-t small { color: var(--muted); font-size: 12px; }
+.join { margin: -4px 0 12px; }
+.join-row .ghost-btn { flex: none; }
+.off-box { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 12px; margin-bottom: 12px; border-radius: 12px; background: rgba(251, 191, 36, .1); border: 1px solid rgba(251, 191, 36, .35); font-size: 13px; }
+.link-btn { display: flex; align-items: center; justify-content: center; gap: 9px; margin-bottom: 16px; }
+.plist { gap: 6px; max-height: 360px; }
+.plist li { gap: 11px; padding: 8px 8px 8px 9px; border-radius: 14px; background: var(--surface); border-color: transparent; transition: background .15s; }
+.plist li:hover { background: var(--surface2); }
+.plist .pn { line-height: 1.3; }
+.plist .pn > span { font-weight: 700; }
+.plist .guest { margin-left: 6px; font-style: normal; font-size: 10.5px; font-weight: 700; color: var(--muted); padding: 1px 6px; border-radius: 6px; background: rgba(255, 255, 255, .06); vertical-align: 1px; }
+.plist .st { font-size: 12px; }
+.plist .st .pg { white-space: nowrap; }
+.av-wrap { position: relative; flex: none; }
+.mini-av { display: block; width: 36px; height: 36px; border-radius: 50%; background: #2d3850 center / cover no-repeat; }
+.mini-av.txt { display: grid; place-items: center; font-style: normal; font-weight: 800; font-size: 14px; color: #dfe6f3; background: linear-gradient(135deg, #3b4a66, #273147); }
+.mini-av.lg { width: 46px; height: 46px; font-size: 18px; }
+.av-wrap .on-dot { position: absolute; right: -1px; bottom: -1px; width: 12px; height: 12px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 0 2.5px var(--card-solid); }
+.av-wrap .on-dot.busy { background: var(--warn); } .av-wrap .on-dot.away { background: #6b7280; }
+.plist button { min-height: 34px; padding: 6px 14px; border-radius: 10px; }
+.plist button.go { box-shadow: 0 6px 16px -6px rgba(224, 138, 95, .7); }
+.plist .empty { border-radius: 14px; border: 1px dashed var(--line2); line-height: 1.45; text-align: center; }
+.game-bar { border-radius: 14px; }
+
+/* ---------- fenêtre « Inviter un ami » ---------- */
+.invite-box { width: min(94vw, 440px); text-align: left; padding: 22px; }
+.invite-box .set-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px; }
+.invite-box h2 { margin: 0; font-size: 21px; }
+.inv-games { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-bottom: 14px; }
+.inv-games button { display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 10px 4px; font-size: 12.5px; color: var(--muted); }
+.inv-games button span { font-size: 20px; line-height: 1; }
+.inv-games button.on { color: var(--text); background: rgba(224, 138, 95, .16); border-color: rgba(224, 138, 95, .55); }
+.inv-help { margin: -4px 0 12px !important; font-size: 13px; color: var(--muted); text-align: left; }
+.invite-box .plist { max-height: min(42vh, 340px); }
+.invite-box .link-btn { margin-bottom: 14px; }
+
+/* ---------- invitations reçues (n'importe quel onglet) ---------- */
+.invites { position: fixed; z-index: 150; top: 16px; right: 16px; width: min(380px, calc(100vw - 24px)); display: flex; flex-direction: column; gap: 10px; pointer-events: none; }
+.invite-pop {
+  pointer-events: auto; display: grid; grid-template-columns: auto 1fr; gap: 12px 12px; align-items: center; padding: 14px;
+  border-radius: 18px; background: var(--card-solid); border: 1px solid rgba(224, 138, 95, .45);
+  box-shadow: 0 24px 60px -12px rgba(0, 0, 0, .75), 0 0 0 4px rgba(224, 138, 95, .08); animation: invin .35s cubic-bezier(.2, 1.3, .4, 1);
+}
+.ip-t { font-size: 14px; line-height: 1.35; } .ip-t b { font-weight: 800; }
+.ip-game { margin-top: 3px; display: inline-flex; align-items: center; gap: 5px; font-size: 12.5px; font-weight: 700; padding: 2px 9px; border-radius: 999px; background: rgba(255, 255, 255, .07); }
+.ip-btns { grid-column: 1 / -1; display: grid; grid-template-columns: 1fr 1.4fr; gap: 8px; }
+.ip-btns button { min-height: 42px; font-weight: 700; }
+.ip-yes { border: none; color: #052e1a; background: linear-gradient(135deg, #4ade80, #22c55e); box-shadow: 0 8px 20px -8px rgba(34, 197, 94, .8); }
+.ip-yes:hover:not(:disabled) { background: linear-gradient(135deg, #6ee79a, #2fd36b); }
+@keyframes invin { from { opacity: 0; transform: translateY(-14px) scale(.96); } }
+
+/* ---------- fenêtres ---------- */
+.modal-box { border-radius: 22px; }
+.toast { border-radius: 999px; padding: 10px 18px; font-weight: 600; box-shadow: 0 16px 40px -10px rgba(0, 0, 0, .7); bottom: calc(24px + var(--bn-h)); }
+
+/* ---------- barre du bas (téléphone) ---------- */
+.bottom-nav { display: none; }
+.bn-badge { position: absolute; top: 6px; left: calc(50% + 8px); width: 9px; height: 9px; border-radius: 50%; background: #ff4a5a; box-shadow: 0 0 0 2px var(--bg); }
+
+@media (max-width: 1023px) {
+  :root { --bn-h: 64px; }
+  .bottom-nav {
+    position: fixed; left: 0; right: 0; bottom: 0; z-index: 55; display: grid; grid-template-columns: repeat(5, 1fr);
+    height: calc(var(--bn-h) + env(safe-area-inset-bottom)); padding: 4px 6px env(safe-area-inset-bottom);
+    background: rgba(11, 14, 20, .9); backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px); border-top: 1px solid var(--line2);
+  }
+  .bottom-nav button { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; min-height: 0; padding: 4px 0; border: none; background: none; border-radius: 12px; color: var(--muted); font-size: 10.5px; font-weight: 600; white-space: nowrap; }
+  .bottom-nav button svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  .bottom-nav button.on { color: var(--text); }
+  .bottom-nav button.on svg { color: var(--accent2); }
+  .bottom-nav button.on::before { content: ""; position: absolute; top: 2px; width: 34px; height: 3px; border-radius: 0 0 3px 3px; background: var(--accent2); }
+  body.fs .bottom-nav, body.nav-open .bottom-nav { display: none; }
+  .invites { top: auto; bottom: calc(var(--bn-h) + 12px + env(safe-area-inset-bottom)); left: 50%; right: auto; transform: translateX(-50%); }
+  .layout { padding-bottom: calc(28px + var(--bn-h) + env(safe-area-inset-bottom)); }
+}
+@media (max-width: 720px) {
+  .card { padding: 15px; border-radius: 16px; }
+  .player { padding: 7px 10px; border-radius: 14px; }
+  .player .avatar { width: 34px; height: 34px; }
+  .board-tools { padding: 4px; border-radius: 14px; justify-content: space-between; }
+  .board-tools .bt-gap { flex: 0 1 8px; }
+  .board-tools button.icon { width: 44px; height: 42px; }
+  .side { gap: 10px; }
+  /* fenêtres en « feuille » qui monte du bas */
+  .modal { place-items: end center; }
+  .modal-box { margin: 0; width: 100% !important; max-width: none; border-radius: 22px 22px 0 0; padding: 22px 18px calc(20px + env(safe-area-inset-bottom)); animation: sheet .28s cubic-bezier(.2, .9, .3, 1); }
+  #promo.modal, #over.modal { place-items: center; }
+  #promo .modal-box, #over .modal-box { width: auto !important; border-radius: 22px; margin: 0 16px; }
+  .invite-box .plist { max-height: 38vh; }
+}
+@keyframes sheet { from { transform: translateY(40%); opacity: 0; } }
+/* face à face (téléphone posé à plat) : la barre du bas gênerait le joueur d'en face */
+body.local-mode.facing .bottom-nav { opacity: .55; }
+@media (prefers-reduced-motion: reduce) { .invite-pop, .modal-box { animation: none; } }
+
+/* ---------- thème de Noël : quelques accords ---------- */
+body.noel .bottom-nav { background: rgba(7, 20, 15, .92); }
+body.noel .sb-invite { background: rgba(224, 56, 62, .16); border-color: rgba(246, 196, 83, .35); }
+body.noel .invite-pop { border-color: rgba(246, 196, 83, .5); }
+body.noel .board-tools { background: rgba(10, 24, 40, .78); border-color: rgba(246, 196, 83, .12); }
+.check input { flex: none; }
+.check span { flex: 1; }

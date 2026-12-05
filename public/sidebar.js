@@ -55,7 +55,7 @@
   syncMode();
 
   // --- pastille rouge sur ☰ quand quelqu'un te défie
-  const incoming = document.getElementById('incoming');
+  const incoming = document.getElementById('invites');
   const dot = document.getElementById('navDot');
   if (incoming && dot) new MutationObserver(() => dot.classList.toggle('hidden', !incoming.children.length)).observe(incoming, { childList: true });
 })();

@@ -164,6 +164,7 @@ function moveSound() {
 }
 
 function render() {
+  pushStatus();
   if (S.mode === 'local') syncLocal();
   if (S.mode === 'learn' && L.sub === 'coach' && L.coach) { try { localStorage.setItem('arena-coach', JSON.stringify({ moves: movesOf(), color: S.color, level: L.level })); } catch {} }
   moveSound();
@@ -630,6 +631,7 @@ function loadAI() {
 function setMode(m) {
   if (m === S.mode) return;
   if (m === 'ranked' && !isRanked(G.current)) return toast(`Pas de mode classé pour ${GAMES[G.current].name}`);
+  if (m === 'learn' && G.current !== 'chess') return; // « Apprendre » : échecs uniquement
   if (m !== 'online' && O.game) return toast('Partie en ligne en cours');
   if (m !== 'ranked' && R.game) return toast('Partie classée en cours');
   if (S.mode === 'watch') stopWatching();
@@ -649,7 +651,8 @@ function setMode(m) {
   $('learnCard').classList.toggle('hidden', m !== 'learn');
   $('rankedCard').classList.toggle('hidden', m !== 'ranked');
   $('watchCard').classList.toggle('hidden', m !== 'watch');
-  document.querySelectorAll('#tabs button').forEach((b) => b.classList.toggle('on', b.dataset.mode === m));
+  document.querySelectorAll('#tabs button, #bottomNav button[data-mode]').forEach((b) => b.classList.toggle('on', b.dataset.mode === m));
+  $('bnMenu').classList.toggle('on', m === 'ranked' || m === 'learn');
   $('onlineCard').classList.toggle('hidden', m !== 'online');
   $('over').classList.add('hidden');
   if (m === 'ai') { say('Choisis un niveau et lance la partie.'); loadAI(); }
@@ -668,27 +671,39 @@ function setMode(m) {
     render(); refreshBoards();
   } else {
     S.gid++; S.busy = false; S.selected = null; S.flipped = false;
-    if (!O.game) { S.game = newPos(); S.color = 'w'; S.over = false; say(O.token ? 'Défie un joueur de la liste.' : 'Choisis un pseudo pour jouer en ligne.'); }
+    if (!O.game) { S.game = newPos(); S.color = 'w'; S.over = false; say('Invite un joueur de la liste, ou envoie un lien à un ami.'); }
     render();
-    if (!O.token && R.user) autoJoin();
-    else if (!O.token) setTimeout(() => $('pseudo').focus(), 50);
+    if (!O.token && !O.replaced) presenceJoin();
   }
   renderLobby();
   renderRanked();
   renderChat();
 }
-document.querySelectorAll('#tabs button').forEach((b) => (b.onclick = () => setMode(b.dataset.mode)));
+document.querySelectorAll('#tabs button, #bottomNav button[data-mode]').forEach((b) => (b.onclick = () => setMode(b.dataset.mode)));
+$('bnMenu').onclick = () => $('navToggle').click(); // barre du bas (téléphone) : « Plus » ouvre le menu complet
 
 // ---------- en ligne ----------
+// Tout visiteur du site est « présent » (avec son compte, sinon un pseudo) : on peut l'inviter depuis n'importe quel onglet.
 async function api(action, body = {}) {
   const r = await fetch('/api/online/' + action, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ...body, token: O.token }) });
   const data = await r.json().catch(() => ({}));
-  if (r.status === 401) resetOnline('Session expirée');
+  if (r.status === 401) resetOnline();
   if (!r.ok) throw new Error(data.error || 'Erreur serveur');
   return data;
 }
 
-function saveSession() { try { sessionStorage.setItem('chess-online', JSON.stringify({ token: O.token, name: O.me?.name, mode: S.mode })); } catch {} }
+function saveSession() { try { sessionStorage.setItem('chess-online', JSON.stringify({ token: O.token, name: O.me?.name, account: O.me?.account, mode: S.mode })); } catch {} }
+
+// Prévenir le serveur de ce qu'on fait (jeu, onglet, partie classée) : affiché dans la liste des joueurs
+var lastStatus = ''; // var : render() peut l'utiliser avant cette ligne
+function pushStatus(force = false) {
+  if (!O.token || O.game) return;
+  const st = { game: G.current, mode: S.mode, busy: !!(R.game || R.queue) };
+  const key = JSON.stringify(st);
+  if (key === lastStatus && !force) return;
+  lastStatus = key;
+  api('game', st).catch(() => { lastStatus = ''; });
+}
 
 function connect() {
   O.es?.close();
@@ -696,10 +711,12 @@ function connect() {
   O.es = es;
   const on = (ev, fn) => es.addEventListener(ev, (e) => { if (O.es === es) fn(JSON.parse(e.data || '{}')); });
   on('hello', (d) => {
-    O.me = d.me; O.players = d.players; O.incoming = d.incoming || [];
+    O.me = { ...d.me, account: O.me?.account }; O.players = d.players; O.incoming = d.incoming || [];
+    O.replaced = false;
+    saveSession();
     if (d.game) { startGame(d.game, true); setMode('online'); }
     else if (O.game) { O.game = null; S.over = true; render(); }
-    if (!d.game) api('game', { game: G.current }).catch(() => {}); // le serveur garde le jeu choisi pour les défis
+    if (!d.game) pushStatus(true);
     renderLobby();
   });
   on('players', (list) => {
@@ -709,15 +726,14 @@ function connect() {
     if (S.mode === 'online') render();
   });
   on('challenge', (c) => {
-    if (!O.incoming.some((x) => x.from === c.from)) O.incoming.push(c);
-    toast(`${c.name} te défie !`);
+    O.incoming = O.incoming.filter((x) => x.from !== c.from).concat(c);
     play('notify');
-    navigator.vibrate?.(120);
+    navigator.vibrate?.([120, 60, 120]);
     renderLobby();
   });
   on('challenge-cancel', (c) => { O.incoming = O.incoming.filter((x) => x.from !== c.from); renderLobby(); });
-  on('declined', (d) => { if (O.sent.delete(d.by)) toast(`${d.name} a refusé`); renderLobby(); });
-  on('start', (g) => { startGame(g); setMode('online'); });
+  on('declined', (d) => { if (O.sent.delete(d.by)) toast(d.busy ? t("{0} n'est plus disponible", d.name) : t('{0} a refusé ton invitation', d.name)); renderLobby(); });
+  on('start', (g) => { O.linkInvite = null; startGame(g); setMode('online'); closeModal('inviteModal'); });
   on('chat', (d) => chatAdd('o-' + d.gameId, d));
   on('viewers', (d) => { if (O.game?.gameId === d.gameId) { O.viewers = d.count; render(); } });
   on('move', (d) => { if (O.game?.gameId === d.gameId) syncMoves(d.moves); });
@@ -729,25 +745,30 @@ function connect() {
     O.game = null; O.oppAway = false;
     if (!already) finish({ winner: d.winner, reason: d.reason });
     S.over = true;
+    lastStatus = '';
     render(); renderLobby();
   });
-  on('expired', () => resetOnline('Session expirée, rentre ton pseudo à nouveau'));
+  on('expired', () => resetOnline()); // serveur redémarré : on revient tout seul
+  on('replaced', () => { resetOnline(null, false); O.replaced = true; renderLobby(); }); // même compte ouvert dans un autre onglet
 }
 
-function resetOnline(msg) {
+function resetOnline(msg, rejoin = true) {
   O.es?.close();
   Object.assign(O, { token: null, me: null, es: null, players: [], incoming: [], game: null, oppAway: false });
   O.sent.clear();
+  lastStatus = '';
   try { sessionStorage.removeItem('chess-online'); } catch {}
   if (S.mode === 'online') { S.game = newPos(); S.color = 'w'; S.over = false; render(); }
   if (msg) toast(msg);
   renderLobby();
+  if (rejoin) setTimeout(presenceJoin, 800);
 }
 
 function startGame(g, resume = false) {
   if (g.game && g.game !== G.current) setGame(g.game);
   O.game = { gameId: g.gameId, opp: g.opp };
   O.lastOpp = g.opp; O.oppAway = false; O.viewers = g.viewers || 0;
+  O.incoming = []; O.sent.clear();
   chatReset('o-' + g.gameId, g.chat);
   $('oppAway').classList.add('hidden');
   S.gid++;
@@ -771,91 +792,204 @@ function syncMoves(moves) {
   render();
 }
 
-async function challenge(id) {
-  try { await api('challenge', { to: id }); O.sent.add(id); toast('Défi envoyé'); }
+// ----- invitations -----
+async function challenge(id, game = G.current) {
+  if (!O.token) return toast('Connexion en cours, réessaie dans un instant');
+  if (R.game) return toast('Partie classée en cours');
+  try { await api('challenge', { to: id, game }); O.sent.add(id); toast('Invitation envoyée'); }
   catch (e) { toast(e.message); }
   renderLobby();
 }
 async function cancelChallenge(id) { O.sent.delete(id); renderLobby(); api('cancel', { to: id }).catch(() => {}); }
 async function respond(from, accept) {
+  if (accept && R.game) return toast('Partie classée en cours');
   O.incoming = O.incoming.filter((x) => x.from !== from);
   renderLobby();
   try { await api('respond', { from, accept }); } catch (e) { toast(e.message); }
 }
+async function respondLink(accept) {
+  const inv = O.linkInvite;
+  O.linkInvite = null;
+  renderInvites();
+  if (!accept || !inv) return;
+  try { await api('accept-link', { code: inv.code }); } catch (e) { toast(e.message); }
+}
+
+// Lien d'invitation : l'ami qui l'ouvre arrive directement dans une partie contre nous
+async function shareInviteLink(game = G.current) {
+  if (!O.token) return toast('Connexion en cours, réessaie dans un instant');
+  try {
+    const { code } = await api('link', { game });
+    const url = `${location.origin}/?invite=${code}`;
+    const text = t('{0} t\'invite à une partie de {1} sur ChessArena', O.me?.name || '', t(GAMES[game].name));
+    if (navigator.share && matchMedia('(pointer: coarse)').matches) { await navigator.share({ title: 'ChessArena', text, url }).catch(() => {}); return; }
+    await navigator.clipboard.writeText(url);
+    toast('Lien copié : envoie-le à ton ami');
+  } catch (e) { toast(e.message || 'Impossible de copier le lien'); }
+}
+
+const MODE_TXT = { ai: "contre l'IA", local: 'à deux', online: 'dans le salon', ranked: 'en classé', learn: 'apprend', watch: 'regarde une partie' };
+function personHTML(p, game) {
+  const inv = O.incoming.some((c) => c.from === p.id);
+  let btn;
+  if (p.status === 'playing') btn = `<button disabled>En partie</button>`;
+  else if (inv) btn = `<button class="go" data-acc="${esc(p.id)}">Accepter</button>`;
+  else if (O.sent.has(p.id)) btn = `<button data-cancel="${esc(p.id)}">Annuler</button>`;
+  else btn = `<button class="go" data-ch="${esc(p.id)}" data-game="${esc(game)}" ${O.game ? 'disabled' : ''}>Inviter</button>`;
+  const what = p.away ? t('absent') : p.status === 'playing' ? t('en partie') : O.sent.has(p.id) ? t('invitation envoyée…') : t(MODE_TXT[p.mode] || 'sur le site');
+  const g = GAMES[p.game];
+  const st = `${esc(what)}${g && !p.away ? ` · <span class="pg">${g.icon} ${esc(t(g.name))}</span>` : ''}`;
+  const av = p.avatar && AVATAR_RE.test(p.avatar) ? `<i class="mini-av" style="background-image:url('${p.avatar}')"></i>` : `<i class="mini-av txt">${esc(initial(p.name))}</i>`;
+  return `<li><span class="av-wrap">${av}<i class="on-dot ${p.away ? 'away' : p.status === 'playing' ? 'busy' : ''}"></i></span><div class="pn"><span translate="no">${esc(p.name)}</span>${p.account ? '' : `<em class="guest">${esc(t('invité'))}</em>`}<div class="st">${st}</div></div>${btn}</li>`;
+}
+function peopleHTML(filter, game) {
+  const q = (filter || '').trim().toLowerCase();
+  const others = O.players.filter((p) => p.id !== O.me?.id && (!q || p.name.toLowerCase().includes(q)));
+  const rank = (p) => (p.away ? 2 : p.status === 'idle' ? 0 : 1); // disponibles d'abord
+  others.sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name));
+  if (!O.token) return `<li class="empty">${esc(t(O.replaced ? 'Tu es connecté dans un autre onglet.' : 'Connexion…'))}</li>`;
+  if (others.length) return others.map((p) => personHTML(p, game)).join('');
+  return `<li class="empty">${esc(t(q ? 'Personne ne porte ce nom.' : "Personne d'autre sur le site pour l'instant… envoie un lien d'invitation à un ami !"))}</li>`;
+}
+
+// Invitations reçues : petites fenêtres en haut de l'écran, quel que soit l'onglet ouvert
+function renderInvites() {
+  const list = O.game ? [] : O.incoming.map((c) => ({ ...c, key: c.from }));
+  if (O.linkInvite && !O.game) list.unshift({ ...O.linkInvite, key: 'link' });
+  $('invites').innerHTML = list.map((c) => {
+    const g = GAMES[c.game] || GAMES.chess;
+    const av = c.avatar && AVATAR_RE.test(c.avatar) ? `<i class="mini-av lg" style="background-image:url('${c.avatar}')"></i>` : `<i class="mini-av lg txt">${esc(initial(c.name))}</i>`;
+    return `<div class="invite-pop" role="alertdialog" aria-label="${esc(t('Invitation'))}">${av}<div class="ip-t"><b translate="no">${esc(c.name)}</b> ${esc(t("t'invite à jouer"))}<div class="ip-game">${g.icon} ${esc(t(g.name))}</div></div>`
+      + `<div class="ip-btns"><button class="ip-no" data-dec="${esc(c.key)}">${esc(t('Refuser'))}</button><button class="ip-yes" data-acc="${esc(c.key)}">${esc(t('Accepter'))}</button></div></div>`;
+  }).join('');
+}
 
 function renderLobby() {
   const logged = !!O.token;
-  $('joinForm').classList.toggle('hidden', logged);
-  $('pseudo').disabled = !!R.user; // avec un compte, on joue sous son nom
-  if (R.user) $('pseudo').value = R.user.username;
-  $('lobby').classList.toggle('hidden', !logged);
-  document.body.classList.toggle('in-lobby', S.mode === 'online' && !O.game);
   const others = O.players.filter((p) => p.id !== O.me?.id);
   const badge = $('onlineBadge');
-  badge.textContent = others.length;
-  badge.classList.toggle('hidden', !logged || !others.length);
-  if (!logged) return;
-  $('meName').textContent = O.me?.name || '';
+  const idle = others.filter((p) => !p.away).length;
+  badge.textContent = idle;
+  badge.classList.toggle('hidden', !logged || !idle);
+  $('bnBadge').classList.toggle('hidden', !O.incoming.length && !O.linkInvite);
+  renderInvites();
+  document.body.classList.toggle('in-lobby', S.mode === 'online' && !O.game);
+  $('meName').textContent = O.me?.name || '…';
   $('meAvatar').textContent = initial(O.me?.name);
   setPhoto($('meAvatar'), O.me?.avatar);
+  $('meSub').textContent = t(O.me?.account ? 'Ton compte · visible par tous' : 'Invité · visible par tous');
+  $('renameBtn').classList.toggle('hidden', !logged || !!O.me?.account || !!O.game);
+  $('onlineOff').classList.toggle('hidden', !O.replaced);
   $('gameBar').classList.toggle('hidden', !O.game);
   $('oppName').textContent = O.game?.opp?.name || '';
+  $('inviteLinkBtn').disabled = !logged;
+  $('inviteLinkBtn').classList.toggle('hidden', !!O.game);
   $('playerCount').textContent = others.length ? `· ${others.length}` : '';
-
-  $('incoming').innerHTML = O.game ? '' : O.incoming.map((c) => `<div class="inv"><span><b>${esc(c.name)}</b> te défie</span><button class="yes" data-acc="${esc(c.from)}">Accepter</button><button data-dec="${esc(c.from)}">✕</button></div>`).join('');
-
-  const rank = (p) => (p.game !== G.current ? 2 : p.status === 'idle' ? 0 : 1); // même jeu et disponible d'abord
-  others.sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name));
-  $('playerList').innerHTML = others.length ? others.map((p) => {
-    const inv = O.incoming.some((c) => c.from === p.id);
-    let btn;
-    const otherGame = p.game && p.game !== G.current;
-    if (p.status === 'playing') btn = `<button disabled>En partie</button>`;
-    else if (otherGame) btn = `<button disabled>Autre jeu</button>`;
-    else if (inv) btn = `<button class="go" data-acc="${esc(p.id)}">Accepter</button>`;
-    else if (O.sent.has(p.id)) btn = `<button data-cancel="${esc(p.id)}">Annuler</button>`;
-    else btn = `<button class="go" data-ch="${esc(p.id)}" ${O.game ? 'disabled' : ''}>Défier</button>`;
-    const st = (p.away ? 'absent' : p.status === 'playing' ? 'en partie' : O.sent.has(p.id) ? 'défi envoyé…' : 'disponible') + (otherGame ? ` · ${GAMES[p.game]?.name || ''}` : '');
-    const av = p.avatar && AVATAR_RE.test(p.avatar) ? `<i class="mini-av" style="background-image:url('${p.avatar}')"></i>` : '';
-    return `<li><i class="on-dot ${p.away ? 'away' : p.status === 'playing' ? 'busy' : ''}"></i>${av}<div class="pn"><span translate="no">${esc(p.name)}</span><div class="st">${st}</div></div>${btn}</li>`;
-  }).join('') : `<li class="empty">Personne d'autre pour l'instant… envoie le lien à un ami !</li>`;
+  $('playerList').innerHTML = peopleHTML($('peopleSearch').value, G.current);
+  if (!$('inviteModal').classList.contains('hidden')) renderInviteModal();
 }
 
-$('playerList').onclick = $('incoming').onclick = (e) => {
+// ----- fenêtre « Inviter un ami » (bouton du menu, accessible depuis tous les onglets) -----
+let inviteGame = null;
+function renderInviteModal() {
+  const game = inviteGame || G.current;
+  $('invGames').innerHTML = Object.values(GAMES).filter((g) => g.ready).map((g) => `<button data-g="${g.id}" class="${g.id === game ? 'on' : ''}"><span>${g.icon}</span>${esc(t(g.name))}</button>`).join('');
+  $('invList').innerHTML = peopleHTML($('invSearch').value, game);
+}
+function openInvite() {
+  if (O.game) return toast('Partie en ligne en cours');
+  inviteGame = G.current;
+  $('invSearch').value = '';
+  renderInviteModal();
+  $('inviteModal').classList.remove('hidden');
+}
+function closeModal(id) { $(id)?.classList.add('hidden'); }
+$('inviteBtn').onclick = openInvite;
+$('topInvite').onclick = openInvite;
+$('invGames').onclick = (e) => { const b = e.target.closest('[data-g]'); if (b) { inviteGame = b.dataset.g; renderInviteModal(); } };
+$('invSearch').oninput = renderInviteModal;
+$('invLink').onclick = () => shareInviteLink(inviteGame || G.current);
+$('inviteLinkBtn').onclick = () => shareInviteLink(G.current);
+$('peopleSearch').oninput = () => { $('playerList').innerHTML = peopleHTML($('peopleSearch').value, G.current); };
+
+$('playerList').onclick = $('invList').onclick = (e) => {
   const b = e.target.closest('button');
   if (!b || b.disabled) return;
-  if (b.dataset.ch) challenge(b.dataset.ch);
+  if (b.dataset.ch) challenge(b.dataset.ch, b.dataset.game);
   else if (b.dataset.cancel) cancelChallenge(b.dataset.cancel);
   else if (b.dataset.acc) respond(b.dataset.acc, true);
-  else if (b.dataset.dec) respond(b.dataset.dec, false);
+};
+$('invites').onclick = (e) => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  const key = b.dataset.acc || b.dataset.dec, yes = !!b.dataset.acc;
+  if (key === 'link') respondLink(yes);
+  else respond(key, yes);
 };
 
-$('joinForm').onsubmit = (e) => { e.preventDefault(); joinOnline($('pseudo').value.trim()); };
-// Avec un compte, on rejoint le mode en ligne directement sous son nom (le serveur prend le nom du compte)
-function autoJoin() { if (R.user && !O.token && S.mode === 'online' && !joinOnline.busy) joinOnline(R.user.username); }
-async function joinOnline(name) {
-  const btn = $('joinForm').querySelector('button');
-  $('joinErr').textContent = '';
-  btn.disabled = true; joinOnline.busy = true;
+// ----- présence sur le site -----
+const savedPseudo = () => { try { return localStorage.getItem('arena-pseudo') || ''; } catch { return ''; } };
+async function presenceJoin() {
+  if (O.token || presenceJoin.busy) return;
+  presenceJoin.busy = true;
   try {
-    const r = await fetch('/api/online/join', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name, game: G.current }) });
+    const r = await fetch('/api/online/join', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: savedPseudo(), auto: true, game: G.current, mode: S.mode }) });
     const d = await r.json();
     if (!r.ok) throw new Error(d.error || 'Erreur');
-    O.token = d.token; O.me = { id: d.id, name: d.name, avatar: d.avatar };
+    O.token = d.token; O.me = { id: d.id, name: d.name, avatar: d.avatar, account: d.account };
+    O.replaced = false;
+    if (!d.account) try { localStorage.setItem('arena-pseudo', d.name); } catch {}
+    lastStatus = JSON.stringify({ game: G.current, mode: S.mode, busy: false });
     saveSession();
     connect();
-    say('Défie un joueur de la liste.');
+    renderLobby();
+  } catch { /* ce compte joue déjà ailleurs, ou serveur indisponible : on réessaiera plus tard */ }
+  finally { presenceJoin.busy = false; }
+}
+// Connexion / déconnexion d'un compte : on réapparaît sous le bon nom
+function presenceForUser(u) {
+  if (!O.token || O.game) return;
+  const want = u ? u.username : null;
+  if (want ? O.me?.name === want && O.me?.account : !O.me?.account) return;
+  api('leave').catch(() => {});
+  resetOnline(null, false);
+  presenceJoin();
+}
+$('onlineBack').onclick = () => { O.replaced = false; presenceJoin(); };
+
+// Changer de pseudo (invités seulement : avec un compte, c'est le nom du compte)
+$('renameBtn').onclick = () => {
+  $('joinForm').classList.remove('hidden');
+  $('pseudo').value = O.me?.name || '';
+  $('joinErr').textContent = '';
+  setTimeout(() => $('pseudo').select(), 30);
+};
+$('renameCancel').onclick = () => $('joinForm').classList.add('hidden');
+$('joinForm').onsubmit = async (e) => {
+  e.preventDefault();
+  try {
+    const { name } = await api('rename', { name: $('pseudo').value.trim() });
+    O.me.name = name;
+    try { localStorage.setItem('arena-pseudo', name); } catch {}
+    saveSession();
+    $('joinForm').classList.add('hidden');
     renderLobby();
   } catch (err) { $('joinErr').textContent = err.message; }
-  finally { btn.disabled = false; joinOnline.busy = false; }
-}
-
-$('leaveBtn').onclick = () => {
-  if (O.game && !confirm(t('Quitter ? La partie en cours sera perdue.'))) return;
-  api('leave').catch(() => {});
-  resetOnline();
-  say('Choisis un pseudo pour jouer en ligne.');
 };
+
+// Arrivée par un lien d'invitation (?invite=…)
+async function openInviteLink(code) {
+  try { history.replaceState(null, '', location.pathname); } catch {}
+  try {
+    const r = await fetch('/api/online/invite/' + encodeURIComponent(code));
+    const d = await r.json();
+    if (!r.ok) return toast(d.error || "Cette invitation n'est plus valable");
+    if (d.name === O.me?.name) return toast("C'est ton propre lien : envoie-le à un ami");
+    O.linkInvite = { code, name: d.name, avatar: d.avatar, game: d.game };
+    play('notify');
+    renderInvites();
+  } catch { toast("Cette invitation n'est plus valable"); }
+}
 
 // ---------- diffusion des parties contre l'IA ----------
 function newWatchId() {
@@ -1385,7 +1519,8 @@ $('authForm').onsubmit = async (e) => {
 
 function setUser(u) {
   R.user = u;
-  if (u) { connectRanked(); if (!$('pseudo').value) $('pseudo').value = u.username.slice(0, 16); autoJoin(); }
+  presenceForUser(u);
+  if (u) connectRanked();
   else { R.es?.close(); R.es = null; R.queue = null; }
   renderAccount(); renderRanked(); refreshBoards();
   if (S.mode === 'ranked' && !R.game) { say(u ? 'Choisis une cadence et lance une partie classée.' : 'Connecte-toi pour jouer en classé.'); render(); }
@@ -1705,8 +1840,6 @@ function selectGame(id) {
   if (R.game) return toast('Partie classée en cours');
   if (R.queue) { R.queue = null; rkApi('cancel').catch(() => {}); }
   setGame(id);
-  if (O.token) api('game', { game: id }).catch((e) => toast(e.message));
-  O.sent.clear(); O.incoming = []; // les défis en attente concernaient l'ancien jeu
   if (S.mode === 'watch') return renderWatch(); // on continue de regarder la partie en cours
   const m = (S.mode === 'learn' && id !== 'chess') || (S.mode === 'ranked' && !isRanked(id)) ? 'ai' : S.mode; // « Apprendre » et « Classé » : échecs uniquement
   S.mode = null; // recharge le mode avec le nouveau jeu
@@ -1748,7 +1881,10 @@ onLangChange(() => { renderLevels(); setLevel(S.level); });
   try { const c = JSON.parse(localStorage.getItem('arena-coach')); if (c?.moves) Object.assign(L, { coach: true, coachMoves: c.moves, coachColor: c.color || 'w', level: c.level || L.level }); } catch {}
   loadAI();
   const sess = (() => { try { return JSON.parse(sessionStorage.getItem('chess-online')); } catch { return null; } })();
-  if (sess?.token) { O.token = sess.token; O.me = { name: sess.name }; connect(); if (sess.mode === 'online') setMode('online'); }
+  if (sess?.token) { O.token = sess.token; O.me = { name: sess.name, account: sess.account }; connect(); if (sess.mode === 'online') setMode('online'); }
+  const joined = sess?.token ? Promise.resolve() : presenceJoin(); // tout visiteur est présent : on peut l'inviter
+  const invCode = new URLSearchParams(location.search).get('invite');
+  if (invCode) joined.then(() => openInviteLink(invCode));
   renderLobby();
   refreshGames();
   const toWatch = new URLSearchParams(location.search).get('regarder');
