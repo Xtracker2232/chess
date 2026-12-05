@@ -369,3 +369,15 @@ body.learn-mode .moves .m[data-ply] { cursor: pointer; } body.learn-mode .moves 
 @media (max-width: 720px) { body.learn-pick .side { order: -1; } }
 @media (max-width: 400px) { .tabs button { font-size: 10.5px; } }
 .plist .tag.game { background: rgba(255,255,255,.12); color: var(--text); }
+
+/* ---------- mode « À deux » ---------- */
+body.local-mode .ai-only:not(#undo), body.local-mode #msgCard .mtag { display: none !important; }
+.local-help { color: var(--muted); font-size: 13.5px; line-height: 1.45; margin: 6px 0 10px; }
+.local-facing { margin-bottom: 12px; }
+#localCard .primary { width: 100%; }
+body.local-mode[data-kind="connect4"] .local-facing { display: none; }
+/* face à face : le joueur d'en haut voit ses pièces et son nom à l'endroit */
+body.local-mode.facing .stage > .player:first-of-type { transform: rotate(180deg); }
+body.local-mode.facing[data-top="b"] #board .pc-b, body.local-mode.facing[data-top="w"] #board .pc-w,
+body.local-mode.facing[data-top="b"] #board .drpc.db, body.local-mode.facing[data-top="w"] #board .drpc.dw { transform: rotate(180deg); }
+body.local-mode.facing.top-turn #promo .modal-box, body.local-mode.facing.top-turn #drConfirm { transform: rotate(180deg); }

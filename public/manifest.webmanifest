@@ -1,7 +1,7 @@
 {
   "id": "/",
-  "name": "Échecs Arena",
-  "short_name": "Échecs Arena",
+  "name": "ChessArena",
+  "short_name": "ChessArena",
   "description": "Échecs, Puissance 4 et Dames : contre l'IA, en ligne, en classé.",
   "lang": "fr",
   "start_url": "/?app=1",

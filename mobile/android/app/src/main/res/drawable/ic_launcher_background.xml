@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Fond de l'icône Android (dégradé orange d'Échecs Arena) -->
+<!-- Fond de l'icône Android (dégradé orange de ChessArena) -->
 <shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
     <gradient android:angle="315" android:startColor="#F0A070" android:endColor="#A84E2C" />
 </shape>

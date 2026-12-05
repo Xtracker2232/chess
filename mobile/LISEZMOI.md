@@ -1,4 +1,4 @@
-# Applis Android et iPhone d'Échecs Arena
+# Applis Android et iPhone de ChessArena
 
 L'appli est une « coque » (Capacitor) qui ouvre le site en ligne
 `https://chess-production-e1bbe0f1.up.railway.app`. Chaque `git push` du site met donc l'appli à jour

@@ -1,4 +1,4 @@
-# Échecs Arena — contexte du projet
+# ChessArena — contexte du projet
 
 Site de jeux de plateau en ligne (échecs, Puissance 4, Dames), en **français**, déployé sur **Railway** depuis le dépôt GitHub `Xtracker2232/chess`. Le propriétaire débute en programmation : explique simplement ce que tu fais et donne-lui les commandes exactes à lancer.
 
@@ -7,7 +7,7 @@ Site de jeux de plateau en ligne (échecs, Puissance 4, Dames), en **français**
 - **Ne jamais afficher le nom « Claude » ni « Anthropic » sur le site.** On parle de « l'IA » ou de « l'ordinateur ». Les prompts envoyés à l'IA lui demandent de ne jamais donner son nom.
 - **Aucune dépendance côté navigateur** : JavaScript « vanilla » en modules ES, pas de framework, pas de bundler. Côté serveur, Node 22 en ESM, une seule dépendance npm : `pg`. N'ajoute une dépendance que si c'est vraiment nécessaire.
 - **Ne jamais mettre de secret dans le code** (clé API, adresse de la base) : tout passe par les variables Railway.
-- **Ne rien casser** : les modes existants (contre l'IA, en ligne, classé, apprendre, regarder, chat) doivent continuer de marcher. Après chaque étape, vérifie-les.
+- **Ne rien casser** : les modes existants (contre l'IA, à deux, en ligne, classé, apprendre, regarder, chat) doivent continuer de marcher. Après chaque étape, vérifie-les.
 - Le site doit être **utilisable sur téléphone** (le propriétaire teste beaucoup sur mobile).
 
 ## Lancer et tester
@@ -58,7 +58,7 @@ Un seul serveur HTTP Node (`index.js`), sans framework. Chaque module expose `ha
 | `boards/draughts.js` | Affichage des Dames : damier, halo des pièces obligées de prendre, choix de la rafle puis aperçu + barre « Valider » (`#drConfirm`), numéros des cases (`#nums`). |
 | `games/chess.js` | Adaptateur des échecs vers l'interface commune (coups en UCI), sans toucher à `chess.js`. |
 | `pieces.js` | Pièces d'échecs dessinées en SVG. |
-| `app.js` | Toute la logique de l'interface (gros fichier). Jeu choisi : `G.current` (menu, `localStorage` `arena-game`, `setGame` / `selectGame`) ; `S.kind` = jeu de la partie affichée ; `BOARDS[jeu]` = dessin du plateau, liste des coups, matériel. États globaux : `S` (partie affichée, mode), `O` (en ligne), `R` (compte + classé), `W` (regarder), `L` (apprendre), `C` (chat). `setMode(m)` change de mode (classes `online-mode`, `ranked-mode`, `learn-mode`, `watch-mode` sur `<body>`). `render()` dessine l'échiquier et les joueurs. |
+| `app.js` | Toute la logique de l'interface (gros fichier). Mode « À deux » (`local`) : deux joueurs sur le même appareil, `syncLocal()` fait suivre le trait à `S.color` (plateau fixe), « face à face » tourne les pièces et le nom du joueur d'en haut ; parties gardées dans `arena-local-<jeu>`. Le dernier mode ouvert (`arena-mode`) et la partie avec le coach (`arena-coach`) sont retrouvés au rechargement. Jeu choisi : `G.current` (menu, `localStorage` `arena-game`, `setGame` / `selectGame`) ; `S.kind` = jeu de la partie affichée ; `BOARDS[jeu]` = dessin du plateau, liste des coups, matériel. États globaux : `S` (partie affichée, mode), `O` (en ligne), `R` (compte + classé), `W` (regarder), `L` (apprendre), `C` (chat). `setMode(m)` change de mode (classes `online-mode`, `ranked-mode`, `learn-mode`, `watch-mode` sur `<body>`). `render()` dessine l'échiquier et les joueurs. |
 | `style.css` | Styles de base (variables CSS dans `:root`). |
 | `sidebar.css` / `sidebar.js` | Barre latérale : fixe sur ordinateur (réductible), cachée sur mobile (bouton ☰). |
 | `noel.css` / `noel.js` | Thème de Noël **temporaire**, activé par `class="noel"` sur `<body>`. Fond = paysage enneigé dessiné en canvas (`#noelScene`), flocons sur 3 plans (`#snow` devant le site), décor du plateau (`.nf-deco`). S'allume/s'éteint via Paramètres (classes `noel`, `no-snow`). Ne mets pas de logique de jeu dedans. |

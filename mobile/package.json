@@ -1,7 +1,7 @@
 {
   "name": "echecs-arena-mobile",
   "private": true,
-  "description": "Appli Android et iPhone d'Échecs Arena (Capacitor) : elle ouvre le site en ligne.",
+  "description": "Appli Android et iPhone de ChessArena (Capacitor) : elle ouvre le site en ligne.",
   "scripts": {
     "sync": "cap sync",
     "android": "cap open android",

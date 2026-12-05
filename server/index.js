@@ -97,5 +97,5 @@ try {
 }
 
 server.listen(PORT, () => {
-  console.log(`♟  Échecs Arena sur le port ${PORT} · base : ${store.kind} · clé Claude : ${hasKey() ? 'oui' : 'NON'} · Stockfish : ${stockfish.available() ? stockfish.path : 'absent (moteur interne)'}`);
+  console.log(`♟  ChessArena sur le port ${PORT} · base : ${store.kind} · clé Claude : ${hasKey() ? 'oui' : 'NON'} · Stockfish : ${stockfish.available() ? stockfish.path : 'absent (moteur interne)'}`);
 });

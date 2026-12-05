@@ -111,7 +111,7 @@ export function setLang(l) {
   observer.disconnect();
   busy = true;
   walk(document.body);
-  document.title = l === 'fr' ? 'Échecs Arena' : tr('Échecs Arena');
+  document.title = 'ChessArena';
   observer.takeRecords(); busy = false;
   if (l !== 'fr') observer.observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: [...ATTRS, 'data-i18n'] });
   listeners.forEach((fn) => fn(l));

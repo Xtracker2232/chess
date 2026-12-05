@@ -48,7 +48,7 @@ export function draw(boardEl, game, { canPlay, color, flipped, numbers }) {
     d.dataset.sq = i;
     const p = game.cells[i];
     if (p && !(pend && i === pend.from && pend.from !== pend.to)) {
-      const pc = ['drpc'];
+      const pc = ['drpc', p > 0 ? 'dw' : 'db'];
       if (must.has(i) && D.sel == null) pc.push('must');
       if (pendCaps.has(i) || last?.caps?.includes(i)) pc.push('taken');
       d.innerHTML = `<span class="${pc.join(' ')}">${pieceSVG(p)}</span>`;

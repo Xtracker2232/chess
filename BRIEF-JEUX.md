@@ -1,4 +1,4 @@
-# Mission : ajouter Puissance 4 et les Dames à Échecs Arena
+# Mission : ajouter Puissance 4 et les Dames à ChessArena
 
 Lis d'abord `CLAUDE.md` (contexte et règles du projet). Ce document décrit ce qu'il faut construire. Travaille **par phases**, dans l'ordre. À la fin de chaque phase : tests au vert, tous les anciens modes vérifiés, un commit, puis un résumé court pour le propriétaire avec la commande `git push` à lancer. Si un choix important n'est pas couvert ici, pose la question avant de coder.
 

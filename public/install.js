@@ -23,7 +23,7 @@ matchMedia('(display-mode: standalone)').addEventListener?.('change', refresh);
 
 function showHelp() {
   const steps = isIOS
-    ? `<ol class="inst-steps"><li>${t('Touche le bouton Partager')} <b class="inst-ico">⬆︎</b> ${t('en bas de Safari')}</li><li>${t('Choisis « Sur l\'écran d\'accueil »')}</li><li>${t('Touche « Ajouter » : l\'icône Échecs Arena apparaît sur ton téléphone')}</li></ol>`
+    ? `<ol class="inst-steps"><li>${t('Touche le bouton Partager')} <b class="inst-ico">⬆︎</b> ${t('en bas de Safari')}</li><li>${t('Choisis « Sur l\'écran d\'accueil »')}</li><li>${t('Touche « Ajouter » : l\'icône ChessArena apparaît sur ton téléphone')}</li></ol>`
     : `<ol class="inst-steps"><li>${t('Ouvre le menu du navigateur')} <b class="inst-ico">⋮</b></li><li>${t('Choisis « Installer l\'application » ou « Ajouter à l\'écran d\'accueil »')}</li></ol>`;
   const apk = isIOS ? '' : `<a class="primary inst-apk" href="${APK_URL}" rel="noopener">${t('Télécharger l\'appli Android (APK)')}</a><small class="muted">${t('Après le téléchargement, ouvre le fichier et autorise l\'installation.')}</small>`;
   $('installBody').innerHTML = steps + apk;

@@ -1,6 +1,6 @@
 {
   "appId": "com.xtracker.echecsarena",
-  "appName": "Échecs Arena",
+  "appName": "ChessArena",
   "webDir": "www",
   "server": {
     "url": "https://chess-production-e1bbe0f1.up.railway.app",

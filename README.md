@@ -1,4 +1,4 @@
-# ♞ Échecs Arena
+# ♞ ChessArena
 
 Site de jeux de plateau en ligne, en français : **échecs**, **Puissance 4** et **Dames internationales** (10 × 10).
 

@@ -3,14 +3,14 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <title>Échecs Arena</title>
+  <title>ChessArena</title>
   <link rel="icon" type="image/png" href="/icons/favicon-64.png" />
   <link rel="manifest" href="/manifest.webmanifest" />
   <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
   <meta name="theme-color" content="#0b0d12" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="mobile-web-app-capable" content="yes" />
-  <meta name="apple-mobile-web-app-title" content="Échecs Arena" />
+  <meta name="apple-mobile-web-app-title" content="ChessArena" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -27,13 +27,14 @@
 
   <aside class="sidebar" id="sidebar" aria-label="Menu">
     <div class="sb-head">
-      <div class="brand"><span class="logo">♞</span><span class="sb-label">Échecs <b>Arena</b></span></div>
+      <div class="brand"><span class="logo">♞</span><span class="sb-label">Chess<b>Arena</b></span></div>
       <button id="sbCollapse" class="sb-collapse" title="Réduire le menu" aria-label="Réduire le menu"><svg viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></svg></button>
     </div>
     <div class="game-pick" id="gamePick" role="group" aria-label="Choix du jeu"></div>
       <nav class="tabs" id="tabs" aria-label="Modes de jeu">
         <div class="sb-section">Jouer</div>
           <button data-mode="ai" class="on"><svg viewBox="0 0 24 24"><rect x="4" y="7" width="16" height="12" rx="3"/><path d="M12 3v4M9 12h.01M15 12h.01"/></svg><span class="nav-t">Contre l'IA</span></button>
+          <button data-mode="local"><svg viewBox="0 0 24 24"><circle cx="8" cy="8" r="3"/><circle cx="16" cy="16" r="3"/><path d="M3 20c0-3 2-5 5-5M21 4c0 3-2 5-5 5"/></svg><span class="nav-t">À deux</span></button>
           <button data-mode="online"><svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><circle cx="17" cy="9" r="2.5"/><path d="M17 14.5a5 5 0 0 1 4.5 5"/></svg><span class="nav-t">En ligne</span><span id="onlineBadge" class="badge hidden"></span></button>
           <button data-mode="ranked" class="ranked-only"><svg viewBox="0 0 24 24"><path d="M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0V4Z"/><path d="M17 5h3v2a4 4 0 0 1-3 3.9M7 5H4v2a4 4 0 0 0 3 3.9"/></svg><span class="nav-t">Classé</span></button>
         <div class="sb-section learn-only">Progresser</div>
@@ -51,7 +52,7 @@
 
   <header class="top">
     <button id="navToggle" class="nav-toggle" aria-label="Ouvrir le menu" aria-expanded="false" aria-controls="sidebar"><svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg><span id="navDot" class="nav-dot hidden"></span></button>
-    <div class="brand top-brand"><span class="logo">♞</span><span>Échecs <b>Arena</b></span></div>
+    <div class="brand top-brand"><span class="logo">♞</span><span>Chess<b>Arena</b></span></div>
     <span id="topMode" class="top-mode"></span>
   </header>
 
@@ -226,6 +227,12 @@
       </div>
 
       <!-- ===== Contre l'IA ===== -->
+      <div class="card hidden" id="localCard">
+        <div class="lbl">À deux sur le même appareil</div>
+        <p class="local-help">Deux joueurs, un seul écran : chacun joue à son tour. Pose le téléphone ou la tablette à plat entre vous, ou jouez côte à côte devant l'ordinateur.</p>
+        <label class="set-row switch local-facing"><span><b>Face à face</b><small>Les pièces et le nom du joueur d'en face sont tournés vers lui.</small></span><input type="checkbox" id="localFacing"><i></i></label>
+        <button id="localNew" class="primary">Nouvelle partie</button>
+      </div>
       <div class="card ai-only" id="aiCard">
         <div class="lbl">Niveau</div>
         <div id="levels" class="levels"></div>
@@ -320,7 +327,7 @@
     <div class="modal-box install-box">
       <img src="/icons/icon-192.png" alt="" width="72" height="72" class="inst-logo" />
       <h2>Installer l'appli</h2>
-      <p>Échecs Arena sur ton écran d'accueil, en plein écran, comme une vraie appli.</p>
+      <p>ChessArena sur ton écran d'accueil, en plein écran, comme une vraie appli.</p>
       <div id="installBody"></div>
       <button class="link" data-close="installModal">Fermer</button>
     </div>

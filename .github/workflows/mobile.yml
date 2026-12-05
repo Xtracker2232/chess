@@ -1,4 +1,4 @@
-# Fabrique les applis mobiles d'Échecs Arena sur les serveurs de GitHub (gratuit).
+# Fabrique les applis mobiles de ChessArena sur les serveurs de GitHub (gratuit).
 # - Android : l'APK est publiée dans la « Release » app-android du dépôt (lien fixe, utilisé par le bouton
 #   « Installer l'appli » du site) et aussi jointe au résultat de chaque fabrication (onglet Actions).
 # - iPhone : on vérifie seulement que le projet se compile. Pour l'installer sur un iPhone, il faut ouvrir
@@ -39,7 +39,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release view app-android >/dev/null 2>&1 || gh release create app-android --title "Appli Android" --notes "Dernière version de l'appli Android d'Échecs Arena (fabriquée automatiquement)." --latest=false
+          gh release view app-android >/dev/null 2>&1 || gh release create app-android --title "Appli Android" --notes "Dernière version de l'appli Android de ChessArena (fabriquée automatiquement)." --latest=false
           gh release upload app-android echecs-arena.apk --clobber
 
   ios:
