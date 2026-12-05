@@ -40,6 +40,7 @@ function setPhoto(el, url) {
   const ok = typeof url === 'string' && AVATAR_RE.test(url);
   el.classList.toggle('photo', ok);
   el.style.backgroundImage = ok ? `url("${url}")` : '';
+  if (ok) el.textContent = ''; // pas d'initiale par-dessus la photo
 }
 
 // ---------- pièces (SVG maison, voir pieces.js) ----------
@@ -224,7 +225,10 @@ function photos() {
   const bw = (S.color === 'w') !== S.flipped;
   if (S.mode === 'watch') { const a = W.snap?.avatars || {}; return [bw ? a.b : a.w, bw ? a.w : a.b]; }
   if (S.mode === 'ranked') return [R.game?.opp?.avatar, R.game?.me?.avatar || me];
-  if (S.mode === 'online') return [O.game?.opp?.avatar || O.lastOpp?.avatar, O.me?.avatar];
+  if (S.mode === 'online') { // la liste des joueurs a la photo la plus récente
+    const opp = O.game?.opp || O.lastOpp, live = (id) => O.players.find((p) => p.id === id)?.avatar;
+    return [live(opp?.id) || opp?.avatar, live(O.me?.id) || O.me?.avatar];
+  }
   if (S.mode === 'learn' && L.sub === 'review') return [null, null];
   return [null, me];
 }
@@ -596,7 +600,8 @@ function setMode(m) {
     S.gid++; S.busy = false; S.selected = null; S.flipped = false;
     if (!O.game) { S.game = newPos(); S.color = 'w'; S.over = false; say(O.token ? 'Défie un joueur de la liste.' : 'Choisis un pseudo pour jouer en ligne.'); }
     render();
-    if (!O.token) setTimeout(() => $('pseudo').focus(), 50);
+    if (!O.token && R.user) autoJoin();
+    else if (!O.token) setTimeout(() => $('pseudo').focus(), 50);
   }
   renderLobby();
   renderRanked();
@@ -631,6 +636,7 @@ function connect() {
     O.players = list;
     for (const id of [...O.sent]) if (!list.some((p) => p.id === id && p.status === 'idle')) O.sent.delete(id);
     renderLobby();
+    if (S.mode === 'online') render();
   });
   on('challenge', (c) => {
     if (!O.incoming.some((x) => x.from === c.from)) O.incoming.push(c);
@@ -710,6 +716,8 @@ async function respond(from, accept) {
 function renderLobby() {
   const logged = !!O.token;
   $('joinForm').classList.toggle('hidden', logged);
+  $('pseudo').disabled = !!R.user; // avec un compte, on joue sous son nom
+  if (R.user) $('pseudo').value = R.user.username;
   $('lobby').classList.toggle('hidden', !logged);
   document.body.classList.toggle('in-lobby', S.mode === 'online' && !O.game);
   const others = O.players.filter((p) => p.id !== O.me?.id);
@@ -738,7 +746,8 @@ function renderLobby() {
     else if (O.sent.has(p.id)) btn = `<button data-cancel="${esc(p.id)}">Annuler</button>`;
     else btn = `<button class="go" data-ch="${esc(p.id)}" ${O.game ? 'disabled' : ''}>Défier</button>`;
     const st = (p.away ? 'absent' : p.status === 'playing' ? 'en partie' : O.sent.has(p.id) ? 'défi envoyé…' : 'disponible') + (otherGame ? ` · ${GAMES[p.game]?.name || ''}` : '');
-    return `<li><i class="on-dot ${p.away ? 'away' : p.status === 'playing' ? 'busy' : ''}"></i><div class="pn"><span translate="no">${esc(p.name)}</span><div class="st">${st}</div></div>${btn}</li>`;
+    const av = p.avatar && AVATAR_RE.test(p.avatar) ? `<i class="mini-av" style="background-image:url('${p.avatar}')"></i>` : '';
+    return `<li><i class="on-dot ${p.away ? 'away' : p.status === 'playing' ? 'busy' : ''}"></i>${av}<div class="pn"><span translate="no">${esc(p.name)}</span><div class="st">${st}</div></div>${btn}</li>`;
   }).join('') : `<li class="empty">Personne d'autre pour l'instant… envoie le lien à un ami !</li>`;
 }
 
@@ -751,12 +760,13 @@ $('playerList').onclick = $('incoming').onclick = (e) => {
   else if (b.dataset.dec) respond(b.dataset.dec, false);
 };
 
-$('joinForm').onsubmit = async (e) => {
-  e.preventDefault();
-  const name = $('pseudo').value.trim();
+$('joinForm').onsubmit = (e) => { e.preventDefault(); joinOnline($('pseudo').value.trim()); };
+// Avec un compte, on rejoint le mode en ligne directement sous son nom (le serveur prend le nom du compte)
+function autoJoin() { if (R.user && !O.token && S.mode === 'online' && !joinOnline.busy) joinOnline(R.user.username); }
+async function joinOnline(name) {
   const btn = $('joinForm').querySelector('button');
   $('joinErr').textContent = '';
-  btn.disabled = true;
+  btn.disabled = true; joinOnline.busy = true;
   try {
     const r = await fetch('/api/online/join', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name, game: G.current }) });
     const d = await r.json();
@@ -767,8 +777,8 @@ $('joinForm').onsubmit = async (e) => {
     say('Défie un joueur de la liste.');
     renderLobby();
   } catch (err) { $('joinErr').textContent = err.message; }
-  finally { btn.disabled = false; }
-};
+  finally { btn.disabled = false; joinOnline.busy = false; }
+}
 
 $('leaveBtn').onclick = () => {
   if (O.game && !confirm(t('Quitter ? La partie en cours sera perdue.'))) return;
@@ -1305,7 +1315,7 @@ $('authForm').onsubmit = async (e) => {
 
 function setUser(u) {
   R.user = u;
-  if (u) { connectRanked(); if (!$('pseudo').value) $('pseudo').value = u.username.slice(0, 16); }
+  if (u) { connectRanked(); if (!$('pseudo').value) $('pseudo').value = u.username.slice(0, 16); autoJoin(); }
   else { R.es?.close(); R.es = null; R.queue = null; }
   renderAccount(); renderRanked(); refreshBoards();
   if (S.mode === 'ranked' && !R.game) { say(u ? 'Choisis une cadence et lance une partie classée.' : 'Connecte-toi pour jouer en classé.'); render(); }
@@ -1643,6 +1653,17 @@ onPref((k) => {
   if (k === 'board' || k === 'noel') update3d();
 });
 $('view3dBtn').onclick = () => setPref('view3d', !prefs.view3d);
+// Plein écran : vrai plein écran du navigateur quand c'est possible, sinon (iPhone) le plateau remplit la page
+function setFullscreen(on) {
+  document.body.classList.toggle('fs', on);
+  const de = document.documentElement;
+  if (on && !document.fullscreenElement) de.requestFullscreen?.().catch(() => {});
+  if (!on && document.fullscreenElement) document.exitFullscreen?.().catch(() => {});
+}
+$('fullBtn').onclick = () => setFullscreen(!document.body.classList.contains('fs'));
+$('fsExit').onclick = () => setFullscreen(false);
+document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement) document.body.classList.remove('fs'); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && document.body.classList.contains('fs')) setFullscreen(false); });
 if (prefs.view3d) setView3d(true);
 onLangChange(() => { renderLevels(); setLevel(S.level); });
 

@@ -61,9 +61,16 @@ Un seul serveur HTTP Node (`index.js`), sans framework. Chaque module expose `ha
 | `app.js` | Toute la logique de l'interface (gros fichier). Jeu choisi : `G.current` (menu, `localStorage` `arena-game`, `setGame` / `selectGame`) ; `S.kind` = jeu de la partie affichée ; `BOARDS[jeu]` = dessin du plateau, liste des coups, matériel. États globaux : `S` (partie affichée, mode), `O` (en ligne), `R` (compte + classé), `W` (regarder), `L` (apprendre), `C` (chat). `setMode(m)` change de mode (classes `online-mode`, `ranked-mode`, `learn-mode`, `watch-mode` sur `<body>`). `render()` dessine l'échiquier et les joueurs. |
 | `style.css` | Styles de base (variables CSS dans `:root`). |
 | `sidebar.css` / `sidebar.js` | Barre latérale : fixe sur ordinateur (réductible), cachée sur mobile (bouton ☰). |
-| `noel.css` / `noel.js` | Thème de Noël **temporaire**, activé par `class="noel"` sur `<body>`. Ne mets pas de logique de jeu dedans. |
+| `noel.css` / `noel.js` | Thème de Noël **temporaire**, activé par `class="noel"` sur `<body>`. Fond = paysage enneigé dessiné en canvas (`#noelScene`), flocons sur 3 plans (`#snow` devant le site), décor du plateau (`.nf-deco`). S'allume/s'éteint via Paramètres (classes `noel`, `no-snow`). Ne mets pas de logique de jeu dedans. |
+| `settings.js` / `settings.css` | Fenêtre « Paramètres » (langue, 3D, pièces, couleurs du plateau, Noël, son, animations, profil). Réglages dans `localStorage` `arena-prefs`. Plein écran : classe `fs` sur `<body>`. |
+| `i18n.js` / `i18n-dict.js` | Traduction (anglais, espagnol, allemand) : le texte français sert de clé, la page est traduite à la volée. **Tout nouveau texte visible doit être ajouté au dictionnaire.** `translate="no"` pour les noms des joueurs. |
+| `sound.js` | Sons fabriqués avec Web Audio (aucun fichier). |
+| `view3d.js` | Mode 3D (Three.js), chargé seulement quand on l'active. Lit les surbrillances sur le plateau 2D caché et renvoie les touchers à `app.js` (`tap3d`). |
+| `vendor/three/` | Three.js r187 **copié tel quel** (exception à « aucune dépendance »), chargé par la carte d'import d'`index.html`. |
+| `models/chess.glb` | Pièces d'échecs 3D modélisées dans Blender (compression meshopt). |
 
 ### Modèles à suivre
 - **Règles partagées** : un module ES dans `public/` importé à la fois par le navigateur et par le serveur (comme `chess.js`). Le serveur **revalide toujours** les coups.
 - **Temps réel** : SSE (`text/event-stream`) + requêtes POST, avec un ping toutes les 20 s pour le proxy Railway. Pas de WebSocket.
+- **Photos de profil** : table `avatars` (image ≤ 70 Ko), adresse `/api/avatar/<id>?v=…`. En ligne, un joueur connecté joue sous le nom de son compte (pas de pseudo demandé).
 - **Tout ce qui est en mémoire est perdu au redémarrage** (parties en cours, mode en ligne). Seuls les comptes, Elo et parties classées sont en base.

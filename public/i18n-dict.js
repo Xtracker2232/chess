@@ -396,6 +396,11 @@ export default [
   ['Réduire les animations', 'Reduce animations', 'Reducir animaciones', 'Animationen reduzieren'],
   ['Utile sur les téléphones plus anciens.', 'Useful on older phones.', 'Útil en teléfonos antiguos.', 'Nützlich auf älteren Handys.'],
   ['Profil', 'Profile', 'Perfil', 'Profil'],
+  ['Plein écran', 'Full screen', 'Pantalla completa', 'Vollbild'],
+  ['Quitter le plein écran', 'Exit full screen', 'Salir de pantalla completa', 'Vollbild beenden'],
+  ['Ce compte joue déjà une partie en ligne (autre onglet ?)', 'This account is already playing online (another tab?)', 'Esta cuenta ya está jugando en línea (¿otra pestaña?)', 'Dieses Konto spielt bereits online (anderer Tab?)'],
+  ['Ce nom est déjà utilisé par un invité en ligne, réessaie dans un instant', 'This name is used by an online guest, try again in a moment', 'Un invitado en línea usa este nombre, inténtalo en un momento', 'Ein Online-Gast nutzt diesen Namen, versuche es gleich noch einmal'],
+  ['Invité', 'Guest', 'Invitado', 'Gast'],
   ['Activer / couper la neige', 'Toggle snow', 'Activar / quitar la nieve', 'Schnee an / aus'],
   ['Joyeux Noël 🎄', 'Merry Christmas 🎄', 'Feliz Navidad 🎄', 'Frohe Weihnachten 🎄'],
 ];

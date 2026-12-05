@@ -36,6 +36,10 @@ const isHttps = (req) => (req.headers['x-forwarded-proto'] || '').split(',')[0].
 const cookie = (req, value, maxAge) => `sid=${value}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${isHttps(req) ? '; Secure' : ''}`;
 
 // Utilisateur connecté (ou null), mis en cache sur la requête
+// Prévenir les autres modules quand un joueur change de photo (le mode en ligne la met à jour)
+let avatarListener = () => {};
+export const setAvatarListener = (fn) => { avatarListener = fn; };
+
 export async function currentUser(req) {
   if (req._user !== undefined) return req._user;
   const sid = parseCookies(req).sid;
@@ -121,13 +125,15 @@ export async function handleAuth(req, res, url, readBody, send) {
 
   if (action === 'avatar') { // { image: "data:image/jpeg;base64,…" } ou { image: null } pour retirer la photo
     const u = await requireUser(req);
-    if (body.image == null) { await store.setAvatar(u.id, null, null); send(res, 200, { avatar: null }); return true; }
+    if (body.image == null) { await store.setAvatar(u.id, null, null); avatarListener(u.id, null); send(res, 200, { avatar: null }); return true; }
     const m = /^data:image\/(jpeg|png|webp);base64,([A-Za-z0-9+/=]+)$/.exec(String(body.image));
     const buf = m && Buffer.from(m[2], 'base64');
     const mime = buf && imageType(buf);
     if (!mime) throw fail(400, 'Image invalide (JPEG, PNG ou WebP)');
     if (buf.length > AVATAR_MAX) throw fail(413, 'Image trop lourde (maximum 70 Ko)');
-    send(res, 200, { avatar: await store.setAvatar(u.id, mime, buf) });
+    const avatar = await store.setAvatar(u.id, mime, buf);
+    avatarListener(u.id, avatar);
+    send(res, 200, { avatar });
     return true;
   }
 

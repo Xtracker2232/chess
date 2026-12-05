@@ -118,7 +118,7 @@ export async function handleWatch(req, res, url, readBody, send) {
   // Liste des parties
   if (action === 'games' && req.method === 'GET') {
     const list = [...games.values()]
-      .filter((g) => g.moves.length > 0 || g.kind !== 'ai')
+      .filter((g) => !g.over && (g.moves.length > 0 || g.kind !== 'ai')) // une partie finie quitte la liste
       .sort((a, b) => (a.over - b.over) || (b.viewers.size - a.viewers.size) || (b.updatedAt - a.updatedAt))
       .slice(0, 60)
       .map((g) => { const s = snapshot(g); delete s.comment; s.moveCount = s.moves.length; s.lastMove = s.moves.at(-1) || null; delete s.moves; return s; });
@@ -172,12 +172,12 @@ export async function handleWatch(req, res, url, readBody, send) {
     const pos = createGame(game);
     for (const u of b.moves) if (!pos.move(String(u))) throw fail(400, 'Coup illégal');
     const color = b.color === 'b' ? 'b' : 'w';
-    const name = NAME_RE.test(String(b.name || '').trim()) ? String(b.name).trim() : 'Anonyme';
+    const me = await currentUser(req).catch(() => null); // joueur connecté : son nom de compte et sa photo
+    const name = me?.username || (NAME_RE.test(String(b.name || '').trim()) ? String(b.name).trim() : 'Invité');
     const levels = aiLevels(game);
     const level = levels[+b.level] ? +b.level : 2;
     const levelName = levels[level]?.name || '';
     const ai = levelName ? `IA · ${levelName}` : 'IA';
-    const me = await currentUser(req).catch(() => null); // joueur connecté : sa photo s'affiche
     const r = pos.result();
     let over = false, result = null;
     if (r.over) { over = true; result = { winner: r.winner, reason: r.reason }; }

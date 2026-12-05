@@ -53,7 +53,7 @@ body.sb-mini .sb-settings { justify-content: center; padding: 11px 0; }
 .acc-photo-btns h2 { margin: 0 0 2px; overflow-wrap: anywhere; }
 .file-btn { cursor: pointer; display: inline-block; }
 .acc-photo .link { padding: 2px 0; }
-.board-list .mini-av { width: 22px; height: 22px; border-radius: 50%; flex: none; background: center / cover no-repeat; }
+.mini-av { width: 22px; height: 22px; border-radius: 50%; flex: none; background: center / cover no-repeat; }
 
 /* ---------- couleurs du plateau (prioritaires sur le thème) ---------- */
 body[data-board="bleu"] { --light: #e9edf0; --dark: #8aa2b2; --dr-l: #e9edf0; --dr-d: #6f8798; }
@@ -76,4 +76,14 @@ body.reduce-motion *, body.reduce-motion *::before, body.reduce-motion *::after 
 body.view3d #board { display: none; }
 body.view3d .board3d { display: block; }
 body.view3d[data-kind="connect4"] .board3d { aspect-ratio: 7 / 6; }
-body.noel.view3d .board-frame { background: linear-gradient(145deg, #3a1218, #1c0a0d); }
+
+/* ---------- plein écran : le plateau et les deux joueurs occupent tout l'écran ---------- */
+.fs-exit { display: none; }
+body.fs { overflow: hidden; }
+body.fs .stage { position: fixed; inset: 0; z-index: 90; width: 100%; max-width: none; margin: 0; padding: max(10px, env(safe-area-inset-top)) 12px max(10px, env(safe-area-inset-bottom));
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; background: rgba(6, 10, 18, .92); }
+body.noel.fs .stage { background: rgba(6, 16, 30, .86); }
+body.fs .stage > * { width: min(100%, calc(100dvh - 150px)); }
+body.fs[data-kind="connect4"] .stage > * { width: min(100%, calc((100dvh - 150px) * 7 / 6)); }
+body.fs .fs-exit { display: grid; place-items: center; position: fixed; top: max(10px, env(safe-area-inset-top)); right: 12px; z-index: 95; width: 42px; height: 42px; border-radius: 50%; padding: 0; font-size: 18px; background: rgba(0,0,0,.55); color: #fff; border: 1px solid rgba(255,255,255,.25); }
+.fs-btn svg { width: 18px; height: 18px; }

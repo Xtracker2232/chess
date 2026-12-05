@@ -3,7 +3,7 @@
 import { randomBytes } from 'node:crypto';
 import { GAMES, createGame, isGame, gameId } from '../public/games/index.js';
 import { watchOnline, viewersOf, setViewersListener, onChat, postChat, chatHistory, chatOpen, setOnlineNameResolver } from './watch.js';
-import { currentUser } from './auth.js';
+import { currentUser, setAvatarListener } from './auth.js';
 
 const players = new Map(); // id -> joueur
 const byToken = new Map(); // token -> joueur
@@ -46,6 +46,15 @@ function endGame(g, winner, reason) {
   games.delete(g.id);
   broadcastPlayers();
 }
+
+// Nouvelle photo de profil : mise à jour tout de suite pour l'adversaire et la liste des joueurs
+setAvatarListener((userId, avatar) => {
+  for (const p of players.values()) {
+    if (p.userId !== userId) continue;
+    p.avatar = avatar; // la liste des joueurs (envoyée à tous) porte la nouvelle photo
+  }
+  broadcastPlayers();
+});
 
 function removePlayer(p, reason = 'déconnexion') {
   if (!players.has(p.id)) return;
@@ -107,12 +116,18 @@ export async function handleOnline(req, res, url, readBody, send) {
   const body = await readBody(req);
 
   if (action === 'join') {
-    const name = String(body.name || '').trim().replace(/\s+/g, ' ');
-    if (!NAME_RE.test(name)) throw fail(400, 'Pseudo : 2 à 16 caractères (lettres, chiffres, _ - .)');
-    if ([...players.values()].some((p) => p.name.toLowerCase() === name.toLowerCase())) throw fail(409, 'Pseudo déjà pris');
+    // Connecté avec un compte : on joue sous le nom du compte (avec sa photo), sans demander de pseudo
+    const user = await currentUser(req).catch(() => null);
+    const name = user ? user.username : String(body.name || '').trim().replace(/\s+/g, ' ');
+    if (!user && !NAME_RE.test(name)) throw fail(400, 'Pseudo : 2 à 16 caractères (lettres, chiffres, _ - .)');
+    if (user) { // le même compte déjà là (autre onglet, ancienne session) : on garde sa partie en cours, sinon on le remplace
+      const old = [...players.values()].find((p) => p.userId === user.id);
+      if (old?.gameId) throw fail(409, 'Ce compte joue déjà une partie en ligne (autre onglet ?)');
+      if (old) removePlayer(old, 'reconnexion');
+    }
+    if ([...players.values()].some((p) => p.name.toLowerCase() === name.toLowerCase())) throw fail(409, user ? 'Ce nom est déjà utilisé par un invité en ligne, réessaie dans un instant' : 'Pseudo déjà pris');
     if (players.size >= 500) throw fail(503, 'Trop de joueurs connectés');
-    const user = await currentUser(req).catch(() => null); // connecté avec un compte : sa photo s'affiche
-    const p = { id: rid(6), token: rid(18), name, game: gameId(body.game), res: null, gameId: null, incoming: new Set(), avatar: user?.avatar || null };
+    const p = { id: rid(6), token: rid(18), name, game: gameId(body.game), res: null, gameId: null, incoming: new Set(), avatar: user?.avatar || null, userId: user?.id ?? null };
     players.set(p.id, p);
     byToken.set(p.token, p);
     p.leaveTimer = setTimeout(() => { if (!p.res) removePlayer(p); }, GRACE_MS);
