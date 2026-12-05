@@ -68,6 +68,10 @@ Un seul serveur HTTP Node (`index.js`), sans framework. Chaque module expose `ha
 | `view3d.js` | Mode 3D (Three.js), chargé seulement quand on l'active. Lit les surbrillances sur le plateau 2D caché et renvoie les touchers à `app.js` (`tap3d`). |
 | `vendor/three/` | Three.js r187 **copié tel quel** (exception à « aucune dépendance »), chargé par la carte d'import d'`index.html`. |
 | `models/chess.glb` | Pièces d'échecs 3D modélisées dans Blender (compression meshopt). |
+| `install.js` / `sw.js` / `manifest.webmanifest` / `icons/` | Site installable comme une appli : bouton « Installer l'appli » du menu (fenêtre du navigateur, explications iPhone, lien vers l'APK), service worker « réseau d'abord » (jamais `/api/`). Caché dans l'appli (user-agent `EchecsArenaApp`). |
+
+### Applis mobiles (`mobile/`)
+Projet **Capacitor** séparé (ses outils npm restent dans `mobile/`, le serveur garde seulement `pg`). L'appli ouvre le site en ligne (`server.url` dans `mobile/capacitor.config.json`), donc chaque déploiement la met à jour. `mobile/android/` et `mobile/ios/` sont générés par `npx cap add` ; icônes et écrans de démarrage redessinés. **L'APK est fabriquée par GitHub Actions** (`.github/workflows/mobile.yml`) et publiée dans la release `app-android` ; le projet iPhone se compile sur GitHub (vérification) et s'installe depuis Xcode sur un Mac. Mode d'emploi : `mobile/LISEZMOI.md`.
 
 ### Modèles à suivre
 - **Règles partagées** : un module ES dans `public/` importé à la fois par le navigateur et par le serveur (comme `chess.js`). Le serveur **revalide toujours** les coups.

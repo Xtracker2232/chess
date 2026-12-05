@@ -87,3 +87,15 @@ body.fs .stage > * { width: min(100%, calc(100dvh - 150px)); }
 body.fs[data-kind="connect4"] .stage > * { width: min(100%, calc((100dvh - 150px) * 7 / 6)); }
 body.fs .fs-exit { display: grid; place-items: center; position: fixed; top: max(10px, env(safe-area-inset-top)); right: 12px; z-index: 95; width: 42px; height: 42px; border-radius: 50%; padding: 0; font-size: 18px; background: rgba(0,0,0,.55); color: #fff; border: 1px solid rgba(255,255,255,.25); }
 .fs-btn svg { width: 18px; height: 18px; }
+
+/* ---------- installer l'appli ---------- */
+.sb-install { color: var(--accent2); }
+.install-box { width: min(400px, calc(100vw - 24px)); display: flex; flex-direction: column; align-items: center; gap: 4px; }
+.inst-logo { border-radius: 18px; box-shadow: 0 10px 30px rgba(0,0,0,.4); margin-bottom: 8px; }
+.install-box p { margin-bottom: 12px; }
+.inst-steps { text-align: left; margin: 0 0 16px; padding-left: 22px; line-height: 1.6; font-size: 14.5px; }
+.inst-ico { display: inline-grid; place-items: center; min-width: 24px; height: 24px; padding: 0 4px; border-radius: 6px; background: rgba(255,255,255,.1); font-size: 14px; }
+.inst-apk { display: block; width: 100%; padding: 12px; border-radius: 12px; text-decoration: none; color: #fff; font-weight: 700; text-align: center; background: var(--accent); }
+.install-box small { margin: 6px 0 10px; font-size: 12px; }
+/* dans l'appli : laisser la place à l'encoche et à la barre du bas */
+body { padding-top: env(safe-area-inset-top); padding-bottom: env(safe-area-inset-bottom); }

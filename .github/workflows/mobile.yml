@@ -1,0 +1,57 @@
+# Fabrique les applis mobiles d'Échecs Arena sur les serveurs de GitHub (gratuit).
+# - Android : l'APK est publiée dans la « Release » app-android du dépôt (lien fixe, utilisé par le bouton
+#   « Installer l'appli » du site) et aussi jointe au résultat de chaque fabrication (onglet Actions).
+# - iPhone : on vérifie seulement que le projet se compile. Pour l'installer sur un iPhone, il faut ouvrir
+#   mobile/ios/App/App.xcodeproj dans Xcode sur un Mac (voir mobile/LISEZMOI.md).
+# Se lance à chaque push qui touche mobile/ ou ce fichier, ou à la main (Actions → Applis mobiles → Run workflow).
+name: Applis mobiles
+
+on:
+  push:
+    branches: [main]
+    paths: ['mobile/**', '.github/workflows/mobile.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  android:
+    name: APK Android
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24, cache: npm, cache-dependency-path: mobile/package-lock.json }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 21, cache: gradle }
+      - name: Outils Capacitor
+        working-directory: mobile
+        run: npm ci && npx cap sync android
+      - name: Fabriquer l'APK
+        working-directory: mobile/android
+        run: chmod +x gradlew && ./gradlew assembleDebug --no-daemon
+      - name: Renommer
+        run: cp mobile/android/app/build/outputs/apk/debug/app-debug.apk echecs-arena.apk
+      - uses: actions/upload-artifact@v4
+        with: { name: echecs-arena-android, path: echecs-arena.apk }
+      - name: Publier dans la release app-android
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view app-android >/dev/null 2>&1 || gh release create app-android --title "Appli Android" --notes "Dernière version de l'appli Android d'Échecs Arena (fabriquée automatiquement)." --latest=false
+          gh release upload app-android echecs-arena.apk --clobber
+
+  ios:
+    name: Projet iPhone (vérification)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24, cache: npm, cache-dependency-path: mobile/package-lock.json }
+      - name: Outils Capacitor
+        working-directory: mobile
+        run: npm ci && npx cap sync ios
+      - name: Compiler pour le simulateur (sans signature)
+        working-directory: mobile/ios/App
+        run: xcodebuild -project App.xcodeproj -scheme App -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build | tail -n 30

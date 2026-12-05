@@ -1,0 +1,14 @@
+{
+  "appId": "com.xtracker.echecsarena",
+  "appName": "Échecs Arena",
+  "webDir": "www",
+  "server": {
+    "url": "https://chess-production-e1bbe0f1.up.railway.app",
+    "cleartext": false,
+    "errorPath": "index.html"
+  },
+  "backgroundColor": "#0b0d12",
+  "appendUserAgent": "EchecsArenaApp",
+  "android": { "allowMixedContent": false },
+  "ios": { "contentInset": "never", "scrollEnabled": false }
+}
