@@ -202,3 +202,39 @@ body.noel .invite-pop { border-color: rgba(246, 196, 83, .5); }
 body.noel .board-tools { background: rgba(10, 24, 40, .78); border-color: rgba(246, 196, 83, .12); }
 .check input { flex: none; }
 .check span { flex: 1; }
+
+/* ===================== Simplification =====================
+   Chaque bouton du plateau a son nom écrit ; sur téléphone, le choix du jeu est en haut de l'écran. */
+.board-tools { gap: 2px; }
+.board-tools .bt-gap { display: none; }
+.board-tools button.icon { flex: 1; width: auto; height: auto; min-height: 52px; padding: 6px 2px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; }
+.board-tools .bt-l { font-size: 11px; font-weight: 600; line-height: 1.1; white-space: nowrap; }
+.board-tools .v3d-btn b { font-size: 14px; line-height: 19px; }
+.board-tools button.danger.armed { background: rgba(224, 51, 74, .3); color: #fff; }
+
+/* fenêtre « Inviter un ami » */
+.inv-now { margin: -6px 0 14px; font-size: 14.5px; color: var(--muted); }
+.inv-now b { color: var(--text); }
+.invite-box .link-btn { margin-bottom: 6px; min-height: 52px; font-size: 16px; }
+.inv-help { margin: 0 0 18px !important; text-align: center !important; }
+.inv-or { margin-top: 2px; }
+
+/* choix du jeu dans l'en-tête (téléphone / tablette) */
+.top-games { display: none; }
+@media (max-width: 1023px) {
+  .top-games { flex: 1; min-width: 0; display: grid; grid-template-columns: repeat(3, 1fr); gap: 3px; padding: 3px; border-radius: 13px; background: rgba(0, 0, 0, .28); border: 1px solid var(--line); }
+  .top-games button { min-height: 36px; padding: 2px 4px; border: none; border-radius: 10px; background: none; color: var(--muted); font-size: 12px; font-weight: 700; display: flex; align-items: center; justify-content: center; gap: 5px; white-space: nowrap; overflow: hidden; }
+  .top-games button span { font-size: 15px; }
+  .top-games button.on { background: var(--surface2); color: var(--text); box-shadow: inset 0 -2px 0 var(--accent2); }
+  .top .top-mode { display: none; }
+  .top { gap: 8px; }
+  /* le jeu se choisit en haut : inutile de le répéter dans le menu */
+  .sidebar .game-pick { display: none; }
+}
+@media (max-width: 720px) {
+  .top-brand { display: none; }
+  .top-games button { flex-direction: column; gap: 0; font-size: 10.5px; min-height: 40px; line-height: 1.15; }
+  .board-tools .bt-l { font-size: 10px; }
+}
+@media (max-width: 360px) { .top-games button { font-size: 9.5px; } }
+body:not([data-kind="draughts"]) .board-tools .dr-only { display: none; }

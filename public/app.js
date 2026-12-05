@@ -885,20 +885,21 @@ function renderLobby() {
   $('inviteLinkBtn').disabled = !logged;
   $('inviteLinkBtn').classList.toggle('hidden', !!O.game);
   $('playerCount').textContent = others.length ? `· ${others.length}` : '';
+  $('peopleSearch').classList.toggle('hidden', O.players.length <= 7);
   $('playerList').innerHTML = peopleHTML($('peopleSearch').value, G.current);
   if (!$('inviteModal').classList.contains('hidden')) renderInviteModal();
 }
 
 // ----- fenêtre « Inviter un ami » (bouton du menu, accessible depuis tous les onglets) -----
-let inviteGame = null;
+// On invite toujours au jeu choisi en ce moment (menu, ou en haut sur téléphone)
 function renderInviteModal() {
-  const game = inviteGame || G.current;
-  $('invGames').innerHTML = Object.values(GAMES).filter((g) => g.ready).map((g) => `<button data-g="${g.id}" class="${g.id === game ? 'on' : ''}"><span>${g.icon}</span>${esc(t(g.name))}</button>`).join('');
-  $('invList').innerHTML = peopleHTML($('invSearch').value, game);
+  const g = GAMES[G.current];
+  $('invGameName').textContent = `${g.icon} ${t(g.name)}`;
+  $('invSearch').classList.toggle('hidden', O.players.length <= 7);
+  $('invList').innerHTML = peopleHTML($('invSearch').value, G.current);
 }
 function openInvite() {
   if (O.game) return toast('Partie en ligne en cours');
-  inviteGame = G.current;
   $('invSearch').value = '';
   renderInviteModal();
   $('inviteModal').classList.remove('hidden');
@@ -906,9 +907,8 @@ function openInvite() {
 function closeModal(id) { $(id)?.classList.add('hidden'); }
 $('inviteBtn').onclick = openInvite;
 $('topInvite').onclick = openInvite;
-$('invGames').onclick = (e) => { const b = e.target.closest('[data-g]'); if (b) { inviteGame = b.dataset.g; renderInviteModal(); } };
 $('invSearch').oninput = renderInviteModal;
-$('invLink').onclick = () => shareInviteLink(inviteGame || G.current);
+$('invLink').onclick = () => shareInviteLink(G.current);
 $('inviteLinkBtn').onclick = () => shareInviteLink(G.current);
 $('peopleSearch').oninput = () => { $('playerList').innerHTML = peopleHTML($('peopleSearch').value, G.current); };
 
@@ -1830,6 +1830,7 @@ function setGame(id) {
 }
 
 function renderGamePick() {
+  $('topGames').innerHTML = Object.values(GAMES).filter((g) => g.ready).map((g) => `<button data-game="${g.id}" class="${g.id === G.current ? 'on' : ''}" aria-pressed="${g.id === G.current}"><span aria-hidden="true">${g.icon}</span>${esc(g.name)}</button>`).join('');
   $('gamePick').innerHTML = Object.values(GAMES).map((g) => `<button data-game="${g.id}" class="${g.id === G.current ? 'on' : ''}${g.ready ? '' : ' soon'}" title="${esc(g.name)}${g.ready ? '' : ' (bientôt)'}" aria-pressed="${g.id === G.current}"><span class="gp-ico" aria-hidden="true">${g.icon}</span><span class="gp-t">${esc(g.name)}</span>${g.ready ? '' : '<small class="gp-soon">bientôt</small>'}</button>`).join('');
 }
 
@@ -1846,7 +1847,7 @@ function selectGame(id) {
   setMode(m);
   refreshBoards();
 }
-$('gamePick').onclick = (e) => { const b = e.target.closest('[data-game]'); if (b) selectGame(b.dataset.game); };
+$('gamePick').onclick = $('topGames').onclick = (e) => { const b = e.target.closest('[data-game]'); if (b) selectGame(b.dataset.game); };
 
 // ---------- paramètres ----------
 initSettings();

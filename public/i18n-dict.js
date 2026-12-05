@@ -475,4 +475,12 @@ export default [
   ["{0} est déjà en partie, réessaie dans un moment", "{0} is already playing, try again in a moment", "{0} ya está jugando, inténtalo en un momento", "{0} spielt schon, versuche es gleich noch einmal"],
   ["Avec un compte, tu joues sous le nom du compte", "With an account, you play under your account name", "Con una cuenta, juegas con el nombre de la cuenta", "Mit einem Konto spielst du unter deinem Kontonamen"],
   ["Jeu inconnu", "Unknown game", "Juego desconocido", "Unbekanntes Spiel"],
+  ["Jeu :", "Game:", "Juego:", "Spiel:"],
+  ["Envoyer un lien", "Send a link", "Enviar un enlace", "Link senden"],
+  ["Ton ami clique sur le lien et la partie commence.", "Your friend clicks the link and the game starts.", "Tu amigo hace clic en el enlace y la partida empieza.", "Dein Freund klickt auf den Link und die Partie beginnt."],
+  ["Ou invite un joueur connecté", "Or invite an online player", "O invita a un jugador conectado", "Oder lade einen Online-Spieler ein"],
+  ["Tourner", "Flip", "Girar", "Drehen"],
+  ["Numéros", "Numbers", "Números", "Nummern"],
+  ["Agrandir", "Enlarge", "Ampliar", "Vergrößern"],
+  ["Envoyer un lien à un ami", "Send a link to a friend", "Enviar un enlace a un amigo", "Einem Freund einen Link senden"],
 ];

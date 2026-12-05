@@ -220,49 +220,8 @@
   let rt = 0;
   window.addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(() => { if (on()) { drawScene(); buildGarland(); refresh(); } else W = 0; }, 150); });
   document.addEventListener('visibilitychange', refresh);
-  window.addEventListener('noel-change', () => { if (on() && !W) drawScene(); decorateFrame(); refresh(); });
+  window.addEventListener('noel-change', () => { if (on() && !W) drawScene(); refresh(); });
   new MutationObserver(refresh).observe(body, { attributes: true, attributeFilter: ['class'] }); // réduire les animations, etc.
-
-  // ---------- décor autour du plateau : guirlande de sapin, nœud, boules, houx, congère ----------
-  const frame = document.getElementById('boardFrame');
-  const deco = document.createElement('div');
-  deco.className = 'nf-deco'; deco.setAttribute('aria-hidden', 'true');
-  function swagSVG(w) {
-    const h = 54, n = Math.max(3, Math.round(w / 150)), seg = w / n;
-    let s = 7;
-    const r = () => ((s = (s * 9301 + 49297) % 233280) / 233280);
-    let needles = '', snow = '', lights = '', balls = '', bows = '';
-    for (let i = 0; i < n; i++) {
-      const x0 = i * seg, x1 = x0 + seg, dip = 26;
-      const pt = (t) => { const x = x0 + (x1 - x0) * t; return [x, 8 + 4 * t * (1 - t) * dip]; };
-      for (let k = 0; k <= 60; k++) { // aiguilles de sapin le long de la guirlande
-        const [x, y] = pt(k / 60);
-        for (let j = 0; j < 3; j++) {
-          const a = r() * Math.PI * 2, L = 5 + r() * 7;
-          needles += `<path d="M${x.toFixed(1)} ${y.toFixed(1)}l${(Math.cos(a) * L).toFixed(1)} ${(Math.sin(a) * L * 0.8).toFixed(1)}" stroke="${['#1d5a3a', '#256f48', '#14432b', '#2f8556'][(r() * 4) | 0]}"/>`;
-        }
-      }
-      for (let k = 1; k < 7; k++) { const [x, y] = pt(k / 7); snow += `<ellipse cx="${x.toFixed(1)}" cy="${(y - 5).toFixed(1)}" rx="${(7 + r() * 6).toFixed(1)}" ry="3.2"/>`; }
-      for (let k = 1; k < 6; k++) { const [x, y] = pt(k / 6 + 0.04); lights += `<circle class="nf-l nf-l${(i * 5 + k) % 4}" cx="${x.toFixed(1)}" cy="${(y + 4).toFixed(1)}" r="2.6"/>`; }
-      const [bx, by] = pt(0.5), col = ['#e0262f', '#f6c453', '#2f7fd8', '#e0262f'][i % 4];
-      balls += `<line x1="${bx}" y1="${by + 4}" x2="${bx}" y2="${by + 12}" stroke="#d9b45a" stroke-width="1"/><circle cx="${bx}" cy="${by + 19}" r="7.5" fill="${col}"/><circle cx="${bx - 2.5}" cy="${by + 16}" r="2.2" fill="#fff" opacity=".55"/><rect x="${bx - 2.5}" y="${by + 10}" width="5" height="3" rx="1" fill="#d9b45a"/>`;
-      if (i > 0) bows += bow(x0, 9);
-    }
-    bows += bow(0, 9) + bow(w, 9);
-    return `<svg width="${w}" height="${h}" viewBox="0 0 ${w} ${h}"><g stroke-width="2.1" stroke-linecap="round">${needles}</g><g fill="#fff" opacity=".95">${snow}</g>${lights}${balls}${bows}</svg>`;
-  }
-  const bow = (x, y) => `<g transform="translate(${x} ${y})"><path d="M0 0 C-12 -10 -16 6 -2 3Z M0 0 C12 -10 16 6 2 3Z" fill="#c8102e" stroke="#7d0a1c" stroke-width="1"/><path d="M-1 2 L-7 16 L-3 14 L-1 17Z M1 2 L7 16 L3 14 L1 17Z" fill="#c8102e"/><circle r="3" fill="#a10d25"/></g>`;
-  function decorateFrame() {
-    if (!frame) return;
-    if (!on()) { deco.remove(); return; }
-    if (!deco.isConnected) frame.append(deco);
-    const w = frame.getBoundingClientRect().width;
-    if (!w || deco.dataset.w === String(Math.round(w))) return;
-    deco.dataset.w = Math.round(w);
-    deco.innerHTML = `<div class="nf-swag">${swagSVG(Math.round(w) + 24)}</div><i class="nf-holly l"></i><i class="nf-holly r"></i><i class="nf-drift"></i>`;
-  }
-  if (frame && 'ResizeObserver' in window) new ResizeObserver(decorateFrame).observe(frame);
-  decorateFrame();
 
   // ---------- pluie d'étoiles quand on gagne ----------
   const over = document.getElementById('over');

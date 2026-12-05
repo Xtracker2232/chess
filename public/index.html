@@ -56,6 +56,7 @@
     <button id="navToggle" class="nav-toggle" aria-label="Ouvrir le menu" aria-expanded="false" aria-controls="sidebar"><svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg><span id="navDot" class="nav-dot hidden"></span></button>
     <div class="brand top-brand"><span class="logo">♞</span><span>Chess<b>Arena</b></span></div>
     <span id="topMode" class="top-mode"></span>
+    <div id="topGames" class="top-games" role="group" aria-label="Choix du jeu"></div>
     <button id="topInvite" class="top-invite" title="Inviter un ami" aria-label="Inviter un ami"><svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><path d="M19 8v6M16 11h6"/></svg></button>
   </header>
 
@@ -88,13 +89,13 @@
       </div>
 
       <div class="board-tools" role="toolbar" aria-label="Outils du plateau">
-        <button id="undo" class="icon ai-only play-only" title="Annuler"><svg viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg></button>
-        <button id="flip" class="icon" title="Retourner"><svg viewBox="0 0 24 24"><path d="m17 3 4 4-4 4"/><path d="M3 7h18"/><path d="m7 21-4-4 4-4"/><path d="M21 17H3"/></svg></button>
-        <button id="nums" class="icon dr-only" title="Numéros des cases"><svg viewBox="0 0 24 24"><path d="M4 9h16M4 15h16M10 3 8 21M16 3l-2 18"/></svg></button>
-        <button id="view3dBtn" class="icon v3d-btn" title="Vue 3D"><b>3D</b></button>
-        <button id="fullBtn" class="icon fs-btn" title="Plein écran"><svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
+        <button id="undo" class="icon ai-only play-only" title="Annuler"><svg viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg><span class="bt-l">Annuler</span></button>
+        <button id="flip" class="icon" title="Retourner"><svg viewBox="0 0 24 24"><path d="m17 3 4 4-4 4"/><path d="M3 7h18"/><path d="m7 21-4-4 4-4"/><path d="M21 17H3"/></svg><span class="bt-l">Tourner</span></button>
+        <button id="nums" class="icon dr-only" title="Numéros des cases"><svg viewBox="0 0 24 24"><path d="M4 9h16M4 15h16M10 3 8 21M16 3l-2 18"/></svg><span class="bt-l">Numéros</span></button>
+        <button id="view3dBtn" class="icon v3d-btn" title="Vue 3D"><b>3D</b><span class="bt-l">Vue 3D</span></button>
+        <button id="fullBtn" class="icon fs-btn" title="Plein écran"><svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg><span class="bt-l">Agrandir</span></button>
         <span class="bt-gap"></span>
-        <button id="resign" class="icon danger play-only" title="Abandonner"><svg viewBox="0 0 24 24"><path d="M4 22V4"/><path d="M4 4h13l-2 4 2 4H4"/></svg></button>
+        <button id="resign" class="icon danger play-only" title="Abandonner"><svg viewBox="0 0 24 24"><path d="M4 22V4"/><path d="M4 4h13l-2 4 2 4H4"/></svg><span class="bt-l">Abandonner</span></button>
       </div>
     </section>
 
@@ -123,9 +124,9 @@
           <span>Partie contre <b id="oppName" translate="no"></b></span>
           <span id="oppAway" class="away hidden">déconnecté…</span>
         </div>
-        <button id="inviteLinkBtn" class="primary link-btn"><svg viewBox="0 0 24 24"><path d="M10 14a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1 1"/><path d="M14 10a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1-1"/></svg>Inviter avec un lien</button>
+        <button id="inviteLinkBtn" class="primary link-btn"><svg viewBox="0 0 24 24"><path d="M10 14a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1 1"/><path d="M14 10a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1-1"/></svg>Envoyer un lien à un ami</button>
         <div class="lbl list-lbl">Sur le site <span id="playerCount"></span></div>
-        <input id="peopleSearch" class="search" type="search" placeholder="Chercher un joueur…" autocomplete="off" />
+        <input id="peopleSearch" class="search hidden" type="search" placeholder="Chercher un joueur…" autocomplete="off" />
         <ul id="playerList" class="plist"></ul>
       </div>
 
@@ -345,11 +346,11 @@
   <div id="inviteModal" class="modal hidden">
     <div class="modal-box invite-box">
       <div class="set-head"><h2>Inviter un ami</h2><button class="link" data-close="inviteModal">Fermer</button></div>
-      <div class="lbl">Jeu</div>
-      <div id="invGames" class="inv-games"></div>
-      <button id="invLink" class="primary link-btn"><svg viewBox="0 0 24 24"><path d="M10 14a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1 1"/><path d="M14 10a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1-1"/></svg>Envoyer un lien d'invitation</button>
-      <p class="inv-help">Ton ami ouvre le lien et la partie commence tout de suite. Tu peux aussi inviter quelqu'un qui est déjà sur le site :</p>
-      <input id="invSearch" class="search" type="search" placeholder="Chercher un joueur…" autocomplete="off" />
+      <div class="inv-now">Jeu : <b id="invGameName"></b></div>
+      <button id="invLink" class="primary link-btn"><svg viewBox="0 0 24 24"><path d="M10 14a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1 1"/><path d="M14 10a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1-1"/></svg>Envoyer un lien</button>
+      <p class="inv-help">Ton ami clique sur le lien et la partie commence.</p>
+      <div class="lbl inv-or">Ou invite un joueur connecté</div>
+      <input id="invSearch" class="search hidden" type="search" placeholder="Chercher un joueur…" autocomplete="off" />
       <ul id="invList" class="plist"></ul>
     </div>
   </div>
